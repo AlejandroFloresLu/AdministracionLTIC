@@ -50,6 +50,10 @@ interface SyncQueueDao {
     @Query("SELECT COUNT(*) FROM sync_queue")
     fun observarPendientes(): Flow<Int>
 
+    /** Operaciones pendientes de un activo, en orden de creación. */
+    @Query("SELECT * FROM sync_queue WHERE assetId = :assetId ORDER BY createdAt ASC, id ASC")
+    suspend fun listarDeActivo(assetId: String): List<SyncOperationEntity>
+
     /** Observa cuántas operaciones pendientes tiene un activo concreto. */
     @Query("SELECT COUNT(*) FROM sync_queue WHERE assetId = :assetId")
     fun observarPendientesDeActivo(assetId: String): Flow<Int>
