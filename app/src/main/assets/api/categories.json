@@ -1,0 +1,11 @@
+[
+  { "clave": "mouse", "nombre": "Mouse" },
+  { "clave": "teclado", "nombre": "Teclado" },
+  { "clave": "monitor", "nombre": "Monitor" },
+  { "clave": "audifonos", "nombre": "Audífonos" },
+  { "clave": "webcam", "nombre": "Webcam" },
+  { "clave": "impresora", "nombre": "Impresora" },
+  { "clave": "escaner", "nombre": "Escáner" },
+  { "clave": "parlantes", "nombre": "Parlantes" },
+  { "clave": "hub usb", "nombre": "Hub USB" }
+]

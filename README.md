@@ -67,7 +67,95 @@ app/src/main/java/ec/edu/puce/scantech/
 
 ## Red (Retrofit)
 
-`AssetApi` define tres endpoints: `POST assets/sync`, `GET assets?updatedSince=` y `GET categories`. La URL base está en `di/AppContainer.kt`. **Todavía no hay un servidor real**, así que cualquier intento de sincronizar termina en un error de conexión controlado y la app sigue funcionando con los datos locales.
+La URL base (`BASE_URL`) y el interruptor `USAR_API_SIMULADA` están en un solo lugar: `di/AppContainer.kt`.
+
+### API simulada
+
+El enunciado permite una API "real o simulada (JSON válido)". Se usa un **interceptor de OkHttp** (`data/remote/simulada/ApiSimuladaInterceptor.kt`) que responde las peticiones de Retrofit desde el propio teléfono:
+
+- Funciona sin internet, así que la defensa no depende del Wi-Fi del aula.
+- Retrofit, los DTOs, el convertidor JSON y el manejo de errores funcionan igual que con un servidor real.
+- **Datos iniciales:** `app/src/main/assets/api/assets.json` (6 activos) y `categories.json`.
+- **Persistencia:** lo que se sincroniza se guarda en un archivo privado, así que sobrevive a reinicios. Borrar los datos de la app reinicia el servidor.
+- **Comportamiento realista:**
+  - en modo avión las peticiones fallan con "sin red";
+  - cada respuesta tarda unos 0.7 s, para que se vea el estado *Loading*.
+- **Servidor real:** para usar uno de verdad basta con poner `USAR_API_SIMULADA = false`.
+
+### Endpoints
+
+| Método | Ruta | Respuesta |
+|---|---|---|
+| `GET` | `/assets` | `200` lista de activos (sin bajas) |
+| `GET` | `/assets?updatedSince={epochMs}` | `200` activos modificados después de la marca, **incluidas las bajas** (bajada incremental) |
+| `GET` | `/assets/{id}` | `200` activo · `404` si no existe o está dado de baja |
+| `POST` | `/assets` | `201` activo creado · `409` si el `qrCode` ya está en uso |
+| `PUT` | `/assets/{id}` | `200` activo actualizado · `404` si no existe · `409` QR en uso |
+| `DELETE` | `/assets/{id}` | `204` sin cuerpo · `404` si no existe (baja lógica en el servidor) |
+| `POST` | `/assets/sync` | `200` resultado por operación de un lote de la cola |
+| `GET` | `/categories` | `200` categorías controladas |
+
+**Ejemplo: `POST /assets` (petición)**
+
+```json
+{
+  "id": "6f1c2a10-1b2c-4d3e-8f40-000000200001",
+  "qrCode": "LTIC-200001",
+  "name": "Mouse óptico HP X500",
+  "category": "Mouse",
+  "technicalSpecs": "Marca: HP\nConexión: USB",
+  "color": "Gris",
+  "dimensions": null,
+  "block": "A",
+  "shelf": "1",
+  "locker": "3",
+  "units": 20,
+  "observations": "Empaque abierto",
+  "updatedAt": 1764000002000,
+  "deletedAt": null
+}
+```
+
+**Respuesta `201 Created`:** el mismo activo guardado. **Respuesta `409 Conflict`:**
+
+```json
+{ "error": "El código QR LTIC-200001 ya está en uso" }
+```
+
+**Ejemplo: `POST /assets/sync`**
+
+```json
+{
+  "operaciones": [
+    { "opId": "12", "tipo": "PENDING_UPDATE", "asset": { "id": "…", "qrCode": "LTIC-100001", "...": "..." } },
+    { "opId": "13", "tipo": "PENDING_DELETE", "asset": { "id": "…", "deletedAt": 1764000009000, "...": "..." } }
+  ]
+}
+```
+
+```json
+{
+  "resultados": [
+    { "opId": "12", "aceptado": true },
+    { "opId": "13", "aceptado": false, "motivo": "El código QR LTIC-100001 ya está en uso" }
+  ]
+}
+```
+
+### Manejo de errores
+
+`llamadaSegura` (`data/remote/LlamadaSegura.kt`) ejecuta cada llamada en `Dispatchers.IO` y traduce las fallas a `Result.Error` con un mensaje para el usuario:
+
+| Falla | Excepción | Mensaje |
+|---|---|---|
+| Sin red | `IOException` (`UnknownHostException`) | "Sin conexión con el servidor…" |
+| Tiempo agotado | `SocketTimeoutException` | "El servidor tardó demasiado en responder…" |
+| 4xx | `HttpException` 400–499 (salvo 408/429) | "El servidor rechazó la petición (HTTP n)" · 404 y 409 con mensaje propio |
+| 5xx | `HttpException` ≥ 500 | "El servidor no está disponible (HTTP n)…" |
+
+Los cuatro casos se prueban en `ApiSimuladaTest`. Para provocarlos, el interceptor tiene `modoFalla`, con los valores `SIN_RED`, `TIEMPO_AGOTADO`, `ERROR_CLIENTE` y `ERROR_SERVIDOR`. En la sincronización en segundo plano:
+- los 4xx van a revisión;
+- los 5xx y la falta de red se reintentan con backoff.
 
 ## Cómo ejecutar
 
