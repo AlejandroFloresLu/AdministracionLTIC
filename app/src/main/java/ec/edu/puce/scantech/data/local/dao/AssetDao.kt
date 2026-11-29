@@ -262,19 +262,7 @@ abstract class AssetDao {
     open suspend fun applyRemoteChanges(remotos: List<AssetEntity>): List<String> {
         val paraRevisar = mutableListOf<AssetEntity>()
         for (remoto in remotos) {
-            val local = getById(remoto.id)
-            when {
-                local == null || local.syncStatus == SyncStatus.SYNCED -> when {
-                    remoto.deletedAt != null -> if (local != null) deleteSyncedRemoved(local.id)
-                    // Un QR repetido en otro id no se puede insertar sin romper el índice único.
-                    existsQrCode(remoto.qrCode, remoto.id) -> paraRevisar += remoto
-                    else -> upsert(remoto.copy(syncStatus = SyncStatus.SYNCED))
-                }
-                else -> {
-                    val resolucion = PoliticaConflictos.resolver(local.paraSync(), remoto.paraSync(), unitsVisto = null)
-                    if (resolucion !is ResolucionConflicto.GanaLocal) paraRevisar += remoto
-                }
-            }
+            if (aplicarRemoto(remoto) == AplicacionRemota.EN_REVISION) paraRevisar += remoto
         }
 
         val primeroEnRevision = paraRevisar.minOfOrNull { it.updatedAt }
@@ -285,7 +273,41 @@ abstract class AssetDao {
         return paraRevisar.map { it.id }
     }
 
+    /**
+     * Aplica la versión del servidor de **un** activo (`GET /assets/{id}`, #54) con las mismas
+     * reglas que [applyRemoteChanges], pero sin mover el cursor de la bajada incremental: traer
+     * un activo suelto no garantiza haber recibido los cambios anteriores de los demás.
+     */
+    @Transaction
+    open suspend fun applyRemoteAsset(remoto: AssetEntity): AplicacionRemota = aplicarRemoto(remoto)
+
+    /** Reglas de [applyRemoteChanges] para un registro; nunca pisa cambios locales pendientes. */
+    private suspend fun aplicarRemoto(remoto: AssetEntity): AplicacionRemota {
+        val local = getById(remoto.id)
+        return when {
+            local == null || local.syncStatus == SyncStatus.SYNCED -> when {
+                remoto.deletedAt != null -> {
+                    if (local != null) deleteSyncedRemoved(local.id)
+                    AplicacionRemota.ELIMINADO
+                }
+                // Un QR repetido en otro id no se puede insertar sin romper el índice único.
+                existsQrCode(remoto.qrCode, remoto.id) -> AplicacionRemota.EN_REVISION
+                else -> {
+                    upsert(remoto.copy(syncStatus = SyncStatus.SYNCED))
+                    AplicacionRemota.APLICADO
+                }
+            }
+            else -> {
+                val resolucion = PoliticaConflictos.resolver(local.paraSync(), remoto.paraSync(), unitsVisto = null)
+                if (resolucion is ResolucionConflicto.GanaLocal) AplicacionRemota.CONSERVA_LOCAL else AplicacionRemota.EN_REVISION
+            }
+        }
+    }
+
     private fun AssetEntity.paraSync() = ActivoSincronizable(id = id, updatedAt = updatedAt, units = units)
+
+    /** Resultado de aplicar en Room la versión del servidor de un activo. */
+    enum class AplicacionRemota { APLICADO, ELIMINADO, CONSERVA_LOCAL, EN_REVISION }
 
     companion object {
         /** Escapa `%`, `_` y `\` para que el texto del usuario se busque literalmente en LIKE. */
