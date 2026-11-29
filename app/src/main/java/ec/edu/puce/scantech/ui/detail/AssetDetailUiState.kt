@@ -25,12 +25,14 @@ sealed interface AssetDetailUiState {
      *
      * [observacionesDraft] es el texto que el usuario está editando (sobrevive a rotación y a
      * muerte del proceso vía SavedStateHandle); [isSavingObservaciones] indica un guardado en curso.
+     * [remoto] es el estado de la última operación contra el servicio web (#54).
      */
     data class Success(
         val asset: Asset,
         val isDeleting: Boolean = false,
         val observacionesDraft: String = asset.observations.orEmpty(),
-        val isSavingObservaciones: Boolean = false
+        val isSavingObservaciones: Boolean = false,
+        val remoto: EstadoRemoto = EstadoRemoto.Inactivo
     ) : AssetDetailUiState {
         /** El borrador difiere de lo guardado en Room (se compara sin espacios en los extremos). */
         val hayCambiosObservaciones: Boolean
@@ -38,11 +40,39 @@ sealed interface AssetDetailUiState {
     }
 
     /**
-     * Estado de error si el activo no existe o si falló la lectura local.
+     * Estado de error si el activo no existe o si falló la lectura local. La pantalla ofrece
+     * "Reintentar", que vuelve a consultar Room y el servidor.
      */
     data class Error(
         val mensaje: String
     ) : AssetDetailUiState
+}
+
+/** Operación contra el servicio web que se puede lanzar desde la ficha (#54). */
+enum class AccionRemota {
+    /** `GET /assets/{id}`: "Actualizar desde servidor". */
+    DESCARGAR,
+
+    /** `POST`, `PUT` o `DELETE` según los cambios pendientes: "Enviar al servidor". */
+    ENVIAR
+}
+
+/**
+ * Estado de la sincronización remota de la ficha (#54): jerarquía cerrada Loading / Success /
+ * Error para las llamadas a la API, independiente de que Room ya muestre el activo.
+ */
+sealed interface EstadoRemoto {
+    /** No hay llamada en curso ni resultado que mostrar. */
+    data object Inactivo : EstadoRemoto
+
+    /** Llamada en curso: se muestra el progreso y se bloquean las acciones remotas. */
+    data class Cargando(val accion: AccionRemota) : EstadoRemoto
+
+    /** El servidor respondió bien. */
+    data class Exito(val accion: AccionRemota, val mensaje: String) : EstadoRemoto
+
+    /** Falló la llamada: mensaje claro y botón "Reintentar" que repite [accion]. */
+    data class Error(val accion: AccionRemota, val mensaje: String) : EstadoRemoto
 }
 
 /** Eventos de un solo uso del guardado de observaciones (se muestran como Snackbar). */

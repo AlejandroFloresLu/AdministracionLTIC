@@ -5,7 +5,9 @@ import ec.edu.puce.scantech.domain.Result
 import ec.edu.puce.scantech.domain.model.Asset
 import ec.edu.puce.scantech.domain.repository.AssetRepository
 import ec.edu.puce.scantech.domain.repository.SyncSummary
+import ec.edu.puce.scantech.domain.usecase.ActualizarDesdeServidorUseCase
 import ec.edu.puce.scantech.domain.usecase.EliminarActivoUseCase
+import ec.edu.puce.scantech.domain.usecase.EnviarAlServidorUseCase
 import ec.edu.puce.scantech.domain.usecase.GuardarObservacionesUseCase
 import ec.edu.puce.scantech.domain.usecase.ObtenerActivoPorIdUseCase
 import ec.edu.puce.scantech.domain.usecase.activoDePrueba
@@ -51,6 +53,8 @@ class AssetDetailViewModelBajaTest {
         obtenerActivoPorIdUseCase = ObtenerActivoPorIdUseCase(repo),
         eliminarActivoUseCase = EliminarActivoUseCase(repo),
         guardarObservacionesUseCase = GuardarObservacionesUseCase(repo),
+        actualizarDesdeServidorUseCase = ActualizarDesdeServidorUseCase(repo),
+        enviarAlServidorUseCase = EnviarAlServidorUseCase(repo),
         savedStateHandle = SavedStateHandle()
     )
 

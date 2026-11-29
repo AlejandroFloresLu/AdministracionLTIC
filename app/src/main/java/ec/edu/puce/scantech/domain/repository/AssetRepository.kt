@@ -22,6 +22,36 @@ data class SyncSummary(
     val needsReview: List<String>
 )
 
+/** Qué pasó al traer un activo del servidor con `GET /assets/{id}` (#54). */
+enum class ResultadoDescarga {
+    /** Room quedó con la versión del servidor. */
+    ACTUALIZADO,
+
+    /** El activo tiene cambios locales sin enviar y son los más recientes: se conservaron. */
+    CONSERVA_CAMBIOS_LOCALES,
+
+    /** Hay conflicto entre la copia local y la del servidor: queda para revisión manual. */
+    EN_REVISION,
+
+    /** El servidor ya no tiene el activo: se dio de baja también en el teléfono. */
+    DADO_DE_BAJA
+}
+
+/** Qué se envió al servidor para un activo concreto (#54). */
+enum class ResultadoEnvio {
+    /** No había cambios pendientes: ya estaba sincronizado. */
+    SIN_CAMBIOS,
+
+    /** `POST /assets`: el servidor aún no lo conocía. */
+    CREADO,
+
+    /** `PUT /assets/{id}`. */
+    ACTUALIZADO,
+
+    /** `DELETE /assets/{id}`. */
+    ELIMINADO
+}
+
 /**
  * Único punto de acceso a los datos de activos: une Room (fuente de verdad) y la API REST.
  * Los ViewModels dependen solo de esta interfaz.
@@ -60,4 +90,22 @@ interface AssetRepository {
 
     /** Sube la cola de pendientes y descarga cambios del servidor. */
     suspend fun sync(): Result<SyncSummary>
+
+    /**
+     * Trae un activo del servidor (`GET /assets/{id}`) y lo aplica en Room sin pisar cambios
+     * locales pendientes (#54).
+     *
+     * Tiene implementación por defecto para que los repositorios de prueba que no hablan con la
+     * red no tengan que implementarla.
+     */
+    suspend fun refreshFromServer(id: String): Result<ResultadoDescarga> =
+        Result.Error("Este repositorio no se conecta con el servidor")
+
+    /**
+     * Envía ya al servidor los cambios pendientes de un activo con el verbo que corresponde
+     * (`POST`, `PUT` o `DELETE`) y, si el servidor los acepta, lo marca sincronizado (#54).
+     * Si falla la red, los cambios siguen en la cola para la sincronización automática.
+     */
+    suspend fun pushToServer(id: String): Result<ResultadoEnvio> =
+        Result.Error("Este repositorio no se conecta con el servidor")
 }

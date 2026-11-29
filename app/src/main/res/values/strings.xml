@@ -44,6 +44,16 @@
     <string name="edit_asset">Editar activo</string>
     <string name="delete_asset">Eliminar activo</string>
     <string name="delete_asset_error">No se pudo dar de baja el activo: %1$s</string>
+
+    <!-- Detalle: sincronización remota (#54) -->
+    <string name="detail_error_title">No se pudo cargar el activo</string>
+    <string name="remote_section_title">Servidor</string>
+    <string name="remote_status_synced">Sincronizado con el servidor.</string>
+    <string name="remote_status_pending">Hay cambios guardados en el teléfono que aún no se envían.</string>
+    <string name="remote_loading_get">Consultando el servidor (GET)…</string>
+    <string name="remote_loading_send">Enviando cambios al servidor…</string>
+    <string name="remote_action_refresh">Actualizar desde servidor</string>
+    <string name="remote_action_send">Enviar al servidor</string>
     <string name="asset_not_found">No se encontró el activo con identificador %1$s en la base de datos local.</string>
     <string name="detail_section_specs">Características técnicas</string>
     <string name="detail_section_location">Ubicación</string>

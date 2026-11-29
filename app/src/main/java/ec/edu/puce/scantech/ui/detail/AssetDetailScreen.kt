@@ -15,12 +15,20 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Cloud
+import androidx.compose.material.icons.rounded.CloudDone
+import androidx.compose.material.icons.rounded.CloudDownload
+import androidx.compose.material.icons.rounded.CloudOff
+import androidx.compose.material.icons.rounded.CloudQueue
+import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Inventory2
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Place
 import androidx.compose.material.icons.rounded.QrCode2
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -32,6 +40,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -52,6 +61,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
@@ -153,10 +163,12 @@ fun AssetDetailScreen(
                     )
                 }
             ) { innerPadding ->
+                // "Reintentar" vuelve a consultar Room y pide el activo al servidor (#54).
                 ErrorState(
                     mensaje = state.mensaje,
-                    onRetry = onNavigateBack,
-                    modifier = Modifier.padding(innerPadding)
+                    onRetry = viewModel::reintentarCarga,
+                    modifier = Modifier.padding(innerPadding),
+                    titulo = stringResource(R.string.detail_error_title)
                 )
             }
         }
@@ -178,6 +190,10 @@ fun AssetDetailScreen(
                     onNavigateBack()
                 },
                 onDeleteConfirmed = viewModel::eliminarActivo,
+                remoto = state.remoto,
+                onActualizarDesdeServidor = viewModel::actualizarDesdeServidor,
+                onEnviarAlServidor = viewModel::enviarAlServidor,
+                onReintentarRemoto = viewModel::reintentarRemoto,
                 eliminando = state.isDeleting,
                 modifier = modifier
             )
@@ -205,7 +221,11 @@ fun AssetDetailContent(
     onSaveObservations: () -> Unit,
     onDiscardObservations: () -> Unit,
     onDeleteConfirmed: () -> Unit,
+    onActualizarDesdeServidor: () -> Unit,
+    onEnviarAlServidor: () -> Unit,
+    onReintentarRemoto: () -> Unit,
     modifier: Modifier = Modifier,
+    remoto: EstadoRemoto = EstadoRemoto.Inactivo,
     eliminando: Boolean = false,
     snackbarHostState: SnackbarHostState = remember { SnackbarHostState() },
     estadoOperativo: EstadoOperativo? = null
@@ -275,6 +295,16 @@ fun AssetDetailContent(
             AssetHeaderCard(
                 asset = asset,
                 estadoOperativo = estadoOperativo
+            )
+
+            // Sincronización con el servicio web: GET / POST·PUT·DELETE con Loading / Éxito / Error (#54)
+            SincronizacionRemotaCard(
+                sincronizado = asset.syncStatus == SyncStatus.SYNCED,
+                remoto = remoto,
+                habilitado = !eliminando,
+                onActualizar = onActualizarDesdeServidor,
+                onEnviar = onEnviarAlServidor,
+                onReintentar = onReintentarRemoto
             )
 
             // Tarjeta de Características Técnicas
@@ -351,7 +381,7 @@ fun AssetDetailContent(
             onDismissRequest = { showDeleteDialog = false },
             title = { Text(text = "Dar de baja activo") },
             text = {
-                Text(text = "¿Estás seguro de que deseas dar de baja el activo '${asset.name}'? Esta acción se registrará localmente y se sincronizará con el servidor.")
+                Text(text = "¿Estás seguro de que deseas dar de baja el activo '${asset.name}'? Se registrará localmente y se enviará al servidor (DELETE); si no hay conexión, se enviará más tarde.")
             },
             confirmButton = {
                 Button(
@@ -423,6 +453,125 @@ private fun AssetHeaderCard(
                 SyncBadge(status = asset.syncStatus)
             }
         }
+    }
+}
+
+/**
+ * Tarjeta de sincronización con el servicio web (#54). Stateless: dibuja [EstadoRemoto] de forma
+ * exhaustiva (Inactivo / Cargando / Exito / Error) y sube los eventos al ViewModel.
+ *
+ * - "Actualizar desde servidor" → `GET /assets/{id}`.
+ * - "Enviar al servidor" → `POST`, `PUT` o `DELETE` según los cambios pendientes; solo se
+ *   habilita si el activo no está sincronizado.
+ * - En error, mensaje claro y "Reintentar" que repite la acción que falló.
+ */
+@Composable
+private fun SincronizacionRemotaCard(
+    sincronizado: Boolean,
+    remoto: EstadoRemoto,
+    habilitado: Boolean,
+    onActualizar: () -> Unit,
+    onEnviar: () -> Unit,
+    onReintentar: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val cargando = remoto is EstadoRemoto.Cargando
+    DetailSectionCard(
+        title = stringResource(R.string.remote_section_title),
+        icon = Icons.Rounded.Cloud,
+        modifier = modifier
+    ) {
+        when (remoto) {
+            EstadoRemoto.Inactivo -> EstadoRemotoLinea(
+                icono = if (sincronizado) Icons.Rounded.CloudDone else Icons.Rounded.CloudQueue,
+                texto = stringResource(if (sincronizado) R.string.remote_status_synced else R.string.remote_status_pending),
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            is EstadoRemoto.Cargando -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                Text(
+                    text = stringResource(
+                        if (remoto.accion == AccionRemota.DESCARGAR) R.string.remote_loading_get else R.string.remote_loading_send
+                    ),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            is EstadoRemoto.Exito -> EstadoRemotoLinea(
+                icono = Icons.Rounded.CheckCircle,
+                texto = remoto.mensaje,
+                color = MaterialTheme.colorScheme.primary
+            )
+
+            is EstadoRemoto.Error -> Surface(
+                color = MaterialTheme.colorScheme.errorContainer,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(start = 12.dp, top = 12.dp, end = 4.dp, bottom = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    EstadoRemotoLinea(
+                        icono = Icons.Rounded.CloudOff,
+                        texto = remoto.mensaje,
+                        color = MaterialTheme.colorScheme.onErrorContainer
+                    )
+                    TextButton(
+                        onClick = onReintentar,
+                        enabled = habilitado,
+                        modifier = Modifier.align(Alignment.End),
+                        colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onErrorContainer)
+                    ) {
+                        Icon(imageVector = Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(text = stringResource(R.string.retry_button), fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            OutlinedButton(
+                onClick = onActualizar,
+                enabled = habilitado && !cargando,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp),
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Icon(imageVector = Icons.Rounded.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(text = stringResource(R.string.remote_action_refresh), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Button(
+                onClick = onEnviar,
+                enabled = habilitado && !cargando && !sincronizado,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp),
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Icon(imageVector = Icons.Rounded.CloudUpload, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(text = stringResource(R.string.remote_action_send), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+}
+
+/** Ícono + texto de una línea de estado de la tarjeta remota. */
+@Composable
+private fun EstadoRemotoLinea(icono: ImageVector, texto: String, color: Color) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Icon(imageVector = icono, contentDescription = null, tint = color, modifier = Modifier.size(20.dp))
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(text = texto, style = MaterialTheme.typography.bodyMedium, color = color)
     }
 }
 
@@ -657,8 +806,43 @@ private fun AssetDetailContentPreview() {
             onObservacionesChange = {},
             onSaveObservations = {},
             onDiscardObservations = {},
-            onDeleteConfirmed = {}
+            onDeleteConfirmed = {},
+            onActualizarDesdeServidor = {},
+            onEnviarAlServidor = {},
+            onReintentarRemoto = {}
         )
+    }
+}
+
+@Preview(name = "Sincronización remota · estados", showBackground = true, heightDp = 900)
+@Preview(
+    name = "Sincronización remota · estados · oscuro",
+    showBackground = true,
+    heightDp = 900,
+    uiMode = android.content.res.Configuration.UI_MODE_NIGHT_YES
+)
+@Composable
+private fun SincronizacionRemotaCardPreview() {
+    ScanTechTheme {
+        Surface {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                listOf(
+                    EstadoRemoto.Inactivo,
+                    EstadoRemoto.Cargando(AccionRemota.DESCARGAR),
+                    EstadoRemoto.Exito(AccionRemota.ENVIAR, "Cambios guardados en el servidor (PUT)."),
+                    EstadoRemoto.Error(AccionRemota.DESCARGAR, "Sin conexión con el servidor. Revisa tu red e inténtalo de nuevo.")
+                ).forEach { estado ->
+                    SincronizacionRemotaCard(
+                        sincronizado = false,
+                        remoto = estado,
+                        habilitado = true,
+                        onActualizar = {},
+                        onEnviar = {},
+                        onReintentar = {}
+                    )
+                }
+            }
+        }
     }
 }
 

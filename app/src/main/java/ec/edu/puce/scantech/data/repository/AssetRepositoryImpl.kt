@@ -13,13 +13,19 @@ import ec.edu.puce.scantech.data.remote.AssetDto
 import ec.edu.puce.scantech.data.remote.ErroresHttp
 import ec.edu.puce.scantech.data.remote.SyncBatchRequest
 import ec.edu.puce.scantech.data.remote.SyncOperationDto
+import ec.edu.puce.scantech.data.remote.codigoHttp
+import ec.edu.puce.scantech.data.remote.llamadaSegura
 import ec.edu.puce.scantech.domain.Result
 import ec.edu.puce.scantech.domain.model.Asset
 import ec.edu.puce.scantech.domain.repository.AssetRepository
 import ec.edu.puce.scantech.domain.repository.RechazoSync
+import ec.edu.puce.scantech.domain.repository.ResultadoDescarga
+import ec.edu.puce.scantech.domain.repository.ResultadoEnvio
 import ec.edu.puce.scantech.domain.repository.SyncSummary
 import ec.edu.puce.scantech.domain.sync.ProgramadorSync
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
@@ -44,7 +50,9 @@ class AssetRepositoryImpl(
     private val api: AssetApi,
     private val json: Json = Json { ignoreUnknownKeys = true },
     private val clock: () -> Long = System::currentTimeMillis,
-    private val programador: ProgramadorSync = ProgramadorSync.Nulo
+    private val programador: ProgramadorSync = ProgramadorSync.Nulo,
+    /** Dispatcher de las llamadas a la API por activo (#54); IO para no bloquear la UI. */
+    private val io: CoroutineDispatcher = Dispatchers.IO
 ) : AssetRepository {
 
     private val candadoSync = Mutex()
@@ -199,6 +207,92 @@ class AssetRepositoryImpl(
         val paraRevisar = assetDao.applyRemoteChanges(remotos.map { it.toEntity() })
 
         return Result.Success(SyncSummary(enviadas, rechazos, remotos.size, paraRevisar))
+    }
+
+    // ------------------------------------------------- Operaciones remotas por activo (#54)
+
+    override suspend fun refreshFromServer(id: String): Result<ResultadoDescarga> = candadoSync.withLock {
+        when (val remoto = llamadaSegura(io) { api.obtenerActivo(id) }) {
+            is Result.Success -> local {
+                Result.Success(assetDao.applyRemoteAsset(remoto.data.toEntity()).comoDescarga())
+            }
+            is Result.Error -> if (remoto.codigoHttp == 404) noExisteEnServidor(id, remoto) else remoto
+        }
+    }
+
+    /**
+     * El servidor respondió 404. Si el activo local estaba sincronizado, el servidor lo dio de
+     * baja: se aplica la baja también aquí. Si tiene cambios sin enviar, el servidor todavía no
+     * lo conoce y se avisa que hay que enviarlo.
+     */
+    private suspend fun noExisteEnServidor(id: String, error: Result.Error): Result<ResultadoDescarga> = local {
+        val actual = assetDao.getById(id)
+        when {
+            actual == null -> error
+            actual.syncStatus == SyncStatus.SYNCED -> {
+                val ahora = clock()
+                assetDao.applyRemoteAsset(actual.copy(updatedAt = ahora, deletedAt = ahora))
+                Result.Success(ResultadoDescarga.DADO_DE_BAJA)
+            }
+            else -> Result.Error("El servidor todavía no tiene este activo. Usa \"Enviar al servidor\" para subirlo.", error.cause)
+        }
+    }
+
+    override suspend fun pushToServer(id: String): Result<ResultadoEnvio> = candadoSync.withLock {
+        val actual = local { Result.Success(assetDao.getById(id)) }
+        val activo = (actual as? Result.Success)?.data ?: return@withLock Result.Error("El activo ya no existe")
+        val operaciones = syncQueueDao.listarDeActivo(id)
+        if (operaciones.isEmpty()) return@withLock Result.Success(ResultadoEnvio.SIN_CAMBIOS)
+        operaciones.firstOrNull { it.enRevision }?.let {
+            return@withLock Result.Error("Este activo tiene un cambio en revisión: ${it.motivoRevision ?: "rechazado por el servidor"}")
+        }
+
+        // Si el alta sigue en la cola, el servidor aún no conoce el activo.
+        val servidorLoConoce = operaciones.none { it.tipo == SyncStatus.PENDING_CREATE }
+        val dto = activo.toDto()
+        val envio: Result<ResultadoEnvio> = when {
+            activo.deletedAt != null && !servidorLoConoce -> Result.Success(ResultadoEnvio.ELIMINADO)
+            activo.deletedAt != null -> llamadaSegura(io) {
+                val respuesta = api.eliminarActivo(id)
+                // 404: ya no existía en el servidor; para una baja es lo mismo que 204.
+                if (!respuesta.isSuccessful && respuesta.code() != 404) throw HttpException(respuesta)
+                ResultadoEnvio.ELIMINADO
+            }
+            !servidorLoConoce -> llamadaSegura(io) { api.crearActivo(dto); ResultadoEnvio.CREADO }
+            else -> llamadaSegura(io) { api.actualizarActivo(id, dto); ResultadoEnvio.ACTUALIZADO }.let { put ->
+                // El servidor lo perdió (404): se vuelve a crear con su versión local.
+                if (put is Result.Error && put.codigoHttp == 404) {
+                    llamadaSegura(io) { api.crearActivo(dto); ResultadoEnvio.CREADO }
+                } else {
+                    put
+                }
+            }
+        }
+
+        when (envio) {
+            is Result.Success -> local {
+                // Solo se confirman las operaciones leídas: una edición hecha durante el envío
+                // sigue en la cola y el activo se queda pendiente.
+                assetDao.confirmOperations(operaciones)
+                envio
+            }
+            is Result.Error -> {
+                val codigo = envio.codigoHttp
+                if (codigo != null && ErroresHttp.esRechazoDefinitivo(codigo)) {
+                    syncQueueDao.marcarEnRevision(operaciones.map { it.id }, envio.message)
+                    envio
+                } else {
+                    Result.Error("${envio.message} El cambio quedó guardado y se enviará automáticamente.", envio.cause)
+                }
+            }
+        }
+    }
+
+    private fun AssetDao.AplicacionRemota.comoDescarga(): ResultadoDescarga = when (this) {
+        AssetDao.AplicacionRemota.APLICADO -> ResultadoDescarga.ACTUALIZADO
+        AssetDao.AplicacionRemota.ELIMINADO -> ResultadoDescarga.DADO_DE_BAJA
+        AssetDao.AplicacionRemota.CONSERVA_LOCAL -> ResultadoDescarga.CONSERVA_CAMBIOS_LOCALES
+        AssetDao.AplicacionRemota.EN_REVISION -> ResultadoDescarga.EN_REVISION
     }
 
     // -------------------------------------------------------------------- Helpers
