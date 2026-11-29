@@ -10,10 +10,15 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import ec.edu.puce.scantech.appContainer
 import ec.edu.puce.scantech.domain.Result
 import ec.edu.puce.scantech.domain.model.Asset
+import ec.edu.puce.scantech.domain.repository.ResultadoDescarga
+import ec.edu.puce.scantech.domain.repository.ResultadoEnvio
+import ec.edu.puce.scantech.domain.usecase.ActualizarDesdeServidorUseCase
 import ec.edu.puce.scantech.domain.usecase.EliminarActivoUseCase
+import ec.edu.puce.scantech.domain.usecase.EnviarAlServidorUseCase
 import ec.edu.puce.scantech.domain.usecase.GuardarObservacionesUseCase
 import ec.edu.puce.scantech.domain.usecase.ObtenerActivoPorIdUseCase
 import ec.edu.puce.scantech.domain.validacion.ValidadorActivo
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -39,12 +44,18 @@ import kotlinx.coroutines.launch
  *    se cancelan automáticamente liberando memoria y evitando leaks.
  * 3. Hilos de Fondo (Dispatchers.IO): Las operaciones de persistencia en disco y transacciones
  *    se despachan fuera del hilo principal, garantizando fluidez a 60 FPS y cero ANRs.
+ * 4. Sincronización Remota (#54): "Actualizar desde servidor" (GET), "Enviar al servidor"
+ *    (POST/PUT/DELETE), y Guardar/Dar de baja que también llaman a la API. Cada llamada expone
+ *    [EstadoRemoto] (Cargando / Exito / Error con Reintentar); la red corre en Dispatchers.IO
+ *    dentro del repositorio (`llamadaSegura`).
  */
 class AssetDetailViewModel(
     private val assetId: String,
     private val obtenerActivoPorIdUseCase: ObtenerActivoPorIdUseCase,
     private val eliminarActivoUseCase: EliminarActivoUseCase,
     private val guardarObservacionesUseCase: GuardarObservacionesUseCase,
+    private val actualizarDesdeServidorUseCase: ActualizarDesdeServidorUseCase,
+    private val enviarAlServidorUseCase: EnviarAlServidorUseCase,
     private val savedStateHandle: SavedStateHandle
 ) : ViewModel() {
 
@@ -72,6 +83,14 @@ class AssetDetailViewModel(
     /** Resultado de la baja lógica, de un solo uso: navegar atrás o mostrar el error. */
     val eventosBaja: Flow<BajaEvento> = _eventosBaja.receiveAsFlow()
 
+    /** Estado de la última llamada a la API desde la ficha (#54). */
+    private val remoto = MutableStateFlow<EstadoRemoto>(EstadoRemoto.Inactivo)
+
+    /** Motivo a mostrar si el activo desaparece de Room por una baja que informó el servidor. */
+    private var motivoAusencia: String? = null
+
+    private var observacion: Job? = null
+
     init {
         observarActivo()
     }
@@ -81,19 +100,22 @@ class AssetDetailViewModel(
      * sincronizados en tiempo real si el activo es modificado desde otra pantalla o por sincronización remota.
      */
     private fun observarActivo() {
-        viewModelScope.launch {
+        observacion = viewModelScope.launch {
             combine(
                 obtenerActivoPorIdUseCase(assetId),
                 savedStateHandle.getStateFlow<String?>(KEY_BORRADOR_OBSERVACIONES, null),
                 guardandoObservaciones,
-                eliminando
-            ) { asset, borrador, guardando, borrando -> EstadoFicha(asset, borrador, guardando, borrando) }
+                eliminando,
+                remoto
+            ) { asset, borrador, guardando, borrando, estadoRemoto ->
+                EstadoFicha(asset, borrador, guardando, borrando, estadoRemoto)
+            }
                 .catch { error ->
                     _uiState.value = AssetDetailUiState.Error(
                         mensaje = error.localizedMessage ?: "Error al consultar el activo en la base de datos"
                     )
                 }
-                .collect { (asset, borrador, guardando, borrando) ->
+                .collect { (asset, borrador, guardando, borrando, estadoRemoto) ->
                     if (asset == null && (borrando || bajaCompletada)) {
                         // Lo ocultó nuestra propia baja lógica: se mantiene la última ficha
                         // mientras la pantalla navega atrás, en lugar de mostrar "no existe".
@@ -102,9 +124,12 @@ class AssetDetailViewModel(
                             _uiState.value = actual.copy(isDeleting = true)
                         }
                     } else if (asset == null) {
-                        _uiState.value = AssetDetailUiState.Error(
-                            mensaje = "El activo con ID $assetId no existe o fue dado de baja."
-                        )
+                        // Mientras "Reintentar" consulta el servidor se mantiene el Loading.
+                        if (_uiState.value !is AssetDetailUiState.Loading || estadoRemoto !is EstadoRemoto.Cargando) {
+                            _uiState.value = AssetDetailUiState.Error(
+                                mensaje = motivoAusencia ?: "El activo con ID $assetId no existe o fue dado de baja."
+                            )
+                        }
                     } else {
                         val guardadas = asset.observations.orEmpty()
                         // Sin cambios pendientes: se suelta el borrador para que el campo siga a Room.
@@ -115,11 +140,96 @@ class AssetDetailViewModel(
                             asset = asset,
                             isDeleting = borrando,
                             observacionesDraft = borrador ?: guardadas,
-                            isSavingObservaciones = guardando
+                            isSavingObservaciones = guardando,
+                            remoto = estadoRemoto
                         )
                     }
                 }
         }
+    }
+
+    // ------------------------------------------------ Sincronización remota (#54)
+
+    /** "Actualizar desde servidor": `GET /assets/{id}` y aplicar la respuesta en Room. */
+    fun actualizarDesdeServidor() {
+        if (remoto.value is EstadoRemoto.Cargando || eliminando.value) return
+        remoto.value = EstadoRemoto.Cargando(AccionRemota.DESCARGAR)
+        viewModelScope.launch {
+            remoto.value = when (val resultado = actualizarDesdeServidorUseCase(assetId)) {
+                is Result.Success -> {
+                    if (resultado.data == ResultadoDescarga.DADO_DE_BAJA) motivoAusencia = MENSAJE_BAJA_REMOTA
+                    EstadoRemoto.Exito(AccionRemota.DESCARGAR, mensajeDescarga(resultado.data))
+                }
+                is Result.Error -> EstadoRemoto.Error(AccionRemota.DESCARGAR, resultado.message)
+            }
+        }
+    }
+
+    /** "Enviar al servidor": `POST`, `PUT` o `DELETE` según los cambios pendientes del activo. */
+    fun enviarAlServidor() {
+        if (remoto.value is EstadoRemoto.Cargando || eliminando.value) return
+        remoto.value = EstadoRemoto.Cargando(AccionRemota.ENVIAR)
+        viewModelScope.launch {
+            remoto.value = when (val resultado = enviarAlServidorUseCase(assetId)) {
+                is Result.Success -> EstadoRemoto.Exito(AccionRemota.ENVIAR, mensajeEnvio(resultado.data))
+                is Result.Error -> EstadoRemoto.Error(AccionRemota.ENVIAR, resultado.message)
+            }
+        }
+    }
+
+    /** "Reintentar" del error remoto: repite la misma acción que falló. */
+    fun reintentarRemoto() {
+        when ((remoto.value as? EstadoRemoto.Error)?.accion) {
+            AccionRemota.DESCARGAR -> actualizarDesdeServidor()
+            AccionRemota.ENVIAR -> enviarAlServidor()
+            null -> Unit
+        }
+    }
+
+    /**
+     * "Reintentar" de la pantalla de error: vuelve a observar Room si la lectura falló y pide el
+     * activo al servidor, por si existe allá pero todavía no llegó a este teléfono.
+     */
+    fun reintentarCarga() {
+        if (remoto.value is EstadoRemoto.Cargando) return
+        motivoAusencia = null
+        _uiState.value = AssetDetailUiState.Loading
+        if (observacion?.isActive != true) observarActivo()
+        remoto.value = EstadoRemoto.Cargando(AccionRemota.DESCARGAR)
+        viewModelScope.launch {
+            val resultado = actualizarDesdeServidorUseCase(assetId)
+            // El motivo se fija antes de cambiar `remoto`, porque ese cambio hace que la
+            // observación vuelva a evaluar la ficha y muestre este mensaje si el activo no está.
+            motivoAusencia = when {
+                resultado is Result.Error -> resultado.message
+                (resultado as Result.Success).data == ResultadoDescarga.DADO_DE_BAJA -> MENSAJE_BAJA_REMOTA
+                else -> null
+            }
+            remoto.value = when (resultado) {
+                is Result.Success -> EstadoRemoto.Exito(AccionRemota.DESCARGAR, mensajeDescarga(resultado.data))
+                is Result.Error -> EstadoRemoto.Inactivo
+            }
+            // Si el activo llegó a Room, la observación ya pasó a Success; si no, se explica por qué.
+            if (_uiState.value is AssetDetailUiState.Loading) {
+                _uiState.value = AssetDetailUiState.Error(
+                    motivoAusencia ?: "El activo con ID $assetId no existe o fue dado de baja."
+                )
+            }
+        }
+    }
+
+    private fun mensajeDescarga(resultado: ResultadoDescarga): String = when (resultado) {
+        ResultadoDescarga.ACTUALIZADO -> "Ficha actualizada con los datos del servidor."
+        ResultadoDescarga.CONSERVA_CAMBIOS_LOCALES -> "Tienes cambios sin enviar y son más recientes: se conservó tu versión."
+        ResultadoDescarga.EN_REVISION -> "El servidor tiene una versión distinta: quedó para revisión manual."
+        ResultadoDescarga.DADO_DE_BAJA -> MENSAJE_BAJA_REMOTA
+    }
+
+    private fun mensajeEnvio(resultado: ResultadoEnvio): String = when (resultado) {
+        ResultadoEnvio.SIN_CAMBIOS -> "El activo ya estaba sincronizado con el servidor."
+        ResultadoEnvio.CREADO -> "Activo registrado en el servidor (POST)."
+        ResultadoEnvio.ACTUALIZADO -> "Cambios guardados en el servidor (PUT)."
+        ResultadoEnvio.ELIMINADO -> "Baja confirmada por el servidor (DELETE)."
     }
 
     /** Actualiza el borrador de observaciones (limitado a [ValidadorActivo.MAX_OBSERVACIONES]). */
@@ -148,6 +258,8 @@ class AssetDetailViewModel(
                         // Se muestra el texto tal como quedó guardado (recortado) hasta que Room emita.
                         savedStateHandle[KEY_BORRADOR_OBSERVACIONES] = resultado.data.observations.orEmpty()
                         _eventos.send(ObservacionesEvento.Guardadas)
+                        // "Guardar" también lo envía al servidor (PUT); si no hay red queda en la cola.
+                        enviarAlServidor()
                     }
                     is Result.Error -> _eventos.send(ObservacionesEvento.Error(resultado.message))
                 }
@@ -172,6 +284,9 @@ class AssetDetailViewModel(
             when (val resultado = eliminarActivoUseCase(assetId)) {
                 is Result.Success -> {
                     bajaCompletada = true
+                    // DELETE /assets/{id}: si falla (sin red), la baja ya está en la cola y se
+                    // enviará sola; no impide salir de la ficha.
+                    enviarAlServidorUseCase(assetId)
                     _eventosBaja.send(BajaEvento.Completada)
                 }
                 is Result.Error -> {
@@ -190,11 +305,14 @@ class AssetDetailViewModel(
         /** Clave del borrador en [SavedStateHandle]; `null` = sin cambios respecto a Room. */
         private const val KEY_BORRADOR_OBSERVACIONES = "observaciones_borrador"
 
+        private const val MENSAJE_BAJA_REMOTA = "El servidor indica que este activo fue dado de baja."
+
         private data class EstadoFicha(
             val asset: Asset?,
             val borrador: String?,
             val guardando: Boolean,
-            val borrando: Boolean
+            val borrando: Boolean,
+            val remoto: EstadoRemoto
         )
 
         fun provideFactory(assetId: String): ViewModelProvider.Factory = viewModelFactory {
@@ -205,6 +323,8 @@ class AssetDetailViewModel(
                     obtenerActivoPorIdUseCase = ObtenerActivoPorIdUseCase(repository),
                     eliminarActivoUseCase = EliminarActivoUseCase(repository),
                     guardarObservacionesUseCase = GuardarObservacionesUseCase(repository),
+                    actualizarDesdeServidorUseCase = ActualizarDesdeServidorUseCase(repository),
+                    enviarAlServidorUseCase = EnviarAlServidorUseCase(repository),
                     savedStateHandle = createSavedStateHandle()
                 )
             }
