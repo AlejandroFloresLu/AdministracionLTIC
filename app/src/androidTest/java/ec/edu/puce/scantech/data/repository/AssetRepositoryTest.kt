@@ -317,9 +317,13 @@ class AssetRepositoryTest {
         var remotos: List<AssetDto> = emptyList()
         val pedidosDesde = mutableListOf<Long>()
 
-        override suspend fun sincronizar(lote: SyncBatchRequest): SyncBatchResponse {
+        private fun verificarRedYHttp() {
             if (sinRed) throw IOException("sin red")
             codigoHttp?.let { throw HttpException(Response.error<Any>(it, "".toResponseBody())) }
+        }
+
+        override suspend fun sincronizar(lote: SyncBatchRequest): SyncBatchResponse {
+            verificarRedYHttp()
             lotes += lote
             return SyncBatchResponse(lote.operaciones.map { SyncResultDto(it.opId, aceptar, if (aceptar) null else motivo) })
         }
@@ -328,6 +332,28 @@ class AssetRepositoryTest {
             if (sinRed) throw IOException("sin red")
             pedidosDesde += updatedSince
             return remotos
+        }
+
+        override suspend fun obtenerActivo(id: String): AssetDto {
+            verificarRedYHttp()
+            return remotos.find { it.id == id || it.qrCode == id }
+                ?: throw HttpException(Response.error<Any>(404, "No encontrado".toResponseBody()))
+        }
+
+        override suspend fun crearActivo(activo: AssetDto): AssetDto {
+            verificarRedYHttp()
+            return activo
+        }
+
+        override suspend fun actualizarActivo(id: String, activo: AssetDto): AssetDto {
+            verificarRedYHttp()
+            return activo.copy(id = id)
+        }
+
+        override suspend fun eliminarActivo(id: String): Response<Unit> {
+            if (sinRed) throw IOException("sin red")
+            codigoHttp?.let { return Response.error(it, "".toResponseBody()) }
+            return Response.success(Unit)
         }
 
         override suspend fun obtenerCategorias(): List<CategoryDto> = emptyList()
