@@ -8,12 +8,12 @@ plugins {
 
 android {
     namespace = "ec.edu.puce.scantech"
-    compileSdk = 36
+    compileSdk = 35
 
     defaultConfig {
         applicationId = "ec.edu.puce.scantech"
         minSdk = 26
-        targetSdk = 36
+        targetSdk = 35
         versionCode = 1
         versionName = "1.0.0"
 
