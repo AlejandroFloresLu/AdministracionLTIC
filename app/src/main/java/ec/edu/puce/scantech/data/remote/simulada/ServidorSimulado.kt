@@ -8,6 +8,7 @@ import ec.edu.puce.scantech.data.remote.SyncBatchResponse
 import ec.edu.puce.scantech.data.remote.SyncResultDto
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
+import ec.edu.puce.scantech.data.remote.ResumenCategoriaDto
 
 /**
  * Dónde guarda el servidor simulado sus datos entre ejecuciones de la app.
@@ -71,6 +72,10 @@ class ServidorSimulado(
                 segmentos == listOf("assets") && metodo == "GET" ->
                     listar(parametros["updatedSince"]?.toLongOrNull())
 
+                // Caso RDA-3: va antes de "assets/{id}" para que "resumen" no se tome como un id
+                segmentos == listOf("assets", "resumen") && metodo == "GET" ->
+                    resumenCategoria(parametros["category"])
+
                 segmentos == listOf("assets") && metodo == "POST" ->
                     crear(json.decodeFromString(AssetDto.serializer(), requerido(cuerpo)))
 
@@ -90,6 +95,18 @@ class ServidorSimulado(
     }
 
     // ------------------------------------------------------------------ Endpoints
+
+    /** Caso RDA-3: suma los activos vigentes (sin baja) de una categoría; 400 si falta el parámetro. */
+    private fun resumenCategoria(categoria: String?): RespuestaSimulada {
+        if (categoria.isNullOrBlank()) return error(400, "Falta el parámetro category")
+        val deCategoria = activos.values.filter { it.deletedAt == null && it.category.equals(categoria, ignoreCase = true) }
+        val resumen = ResumenCategoriaDto(
+            categoria = categoria,
+            totalActivos = deCategoria.size,
+            totalUnidades = deCategoria.sumOf { it.units }
+        )
+        return ok(json.encodeToString(ResumenCategoriaDto.serializer(), resumen))
+    }
 
     private fun listar(desde: Long?): RespuestaSimulada {
         val lista = activos.values

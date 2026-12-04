@@ -29,6 +29,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import ec.edu.puce.scantech.domain.usecase.ConsultarResumenCategoriaUseCase
 
 /** Baja lógica desde la ficha técnica (Estrategia de Datos §3.c). */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -55,7 +56,8 @@ class AssetDetailViewModelBajaTest {
         guardarObservacionesUseCase = GuardarObservacionesUseCase(repo),
         actualizarDesdeServidorUseCase = ActualizarDesdeServidorUseCase(repo),
         enviarAlServidorUseCase = EnviarAlServidorUseCase(repo),
-        savedStateHandle = SavedStateHandle()
+        savedStateHandle = SavedStateHandle(),
+        consultarResumenCategoriaUseCase = ConsultarResumenCategoriaUseCase(repo)
     )
 
     @Test

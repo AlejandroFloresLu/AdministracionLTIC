@@ -89,4 +89,5 @@
         <item quantity="one">%1$d cambio se subirá cuando vuelva la red</item>
         <item quantity="other">%1$d cambios se subirán cuando vuelva la red</item>
     </plurals>
+    <string name="remote_action_category">Consultar categoría en el servidor</string>
 </resources>

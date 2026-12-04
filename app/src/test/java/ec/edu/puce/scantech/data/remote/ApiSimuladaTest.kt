@@ -47,6 +47,23 @@ class ApiSimuladaTest {
         assertEquals(9, api.obtenerCategorias().size)
     }
 
+    /** Caso RDA-3: el endpoint nuevo suma la semilla por categoría y exige el parámetro. */
+    @Test
+    fun `GET assets resumen suma activos y unidades de la categoria`() = runTest {
+        val semilla = api.obtenerCambios(updatedSince = 0)
+        val categoria = semilla.first().category
+        val esperados = semilla.filter { it.category == categoria && it.deletedAt == null }
+
+        val resumen = api.obtenerResumenCategoria(categoria)
+
+        assertEquals(categoria, resumen.categoria)
+        assertEquals(esperados.size, resumen.totalActivos)
+        assertEquals(esperados.sumOf { it.units }, resumen.totalUnidades)
+
+        val error = runCatching { api.obtenerResumenCategoria("") }.exceptionOrNull()
+        assertEquals(400, (error as HttpException).code())
+    }
+
     @Test
     fun `GET por id devuelve el activo y 404 si no existe`() = runTest {
         val activo = api.obtenerActivo(SEMILLA_1)

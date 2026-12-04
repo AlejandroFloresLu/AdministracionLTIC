@@ -55,3 +55,14 @@ data class CategoryDto(
     val clave: String,
     val nombre: String
 )
+
+/**
+ * [Caso RDA-3: nuevo endpoint] Respuesta de `GET /assets/resumen?category=...`:
+ * totales que calcula el servidor para una categoría.
+ */
+@Serializable
+data class ResumenCategoriaDto(
+    val categoria: String,
+    val totalActivos: Int,
+    val totalUnidades: Int
+)

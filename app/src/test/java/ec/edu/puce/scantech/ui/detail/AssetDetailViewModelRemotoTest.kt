@@ -28,6 +28,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import ec.edu.puce.scantech.domain.usecase.ConsultarResumenCategoriaUseCase
+import ec.edu.puce.scantech.domain.model.ResumenCategoria
 
 /** Módulo de Detalle con sincronización remota (#54): Loading / Éxito / Error y Reintentar. */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -54,7 +56,8 @@ class AssetDetailViewModelRemotoTest {
         guardarObservacionesUseCase = GuardarObservacionesUseCase(repo),
         actualizarDesdeServidorUseCase = ActualizarDesdeServidorUseCase(repo),
         enviarAlServidorUseCase = EnviarAlServidorUseCase(repo),
-        savedStateHandle = handle
+        savedStateHandle = handle,
+        consultarResumenCategoriaUseCase = ConsultarResumenCategoriaUseCase(repo)
     )
 
     private val AssetDetailViewModel.remoto: EstadoRemoto
@@ -94,6 +97,38 @@ class AssetDetailViewModelRemotoTest {
         assertTrue(vm.remoto is EstadoRemoto.Exito)
         assertEquals(2, repo.envios)
         assertEquals(0, repo.descargas)
+    }
+
+    /** Caso RDA-3: el nuevo endpoint pasa por Cargando y termina en Éxito con los totales. */
+    @Test
+    fun consultarCategoriaMuestraLosTotalesDelServidor() = runTest(dispatcher) {
+        val vm = crearVm()
+        advanceUntilIdle()
+
+        vm.consultarResumenCategoria()
+        advanceUntilIdle()
+
+        assertEquals(
+            EstadoRemoto.Exito(AccionRemota.RESUMEN_CATEGORIA, "En el servidor, Laptops tiene 3 activos y 7 unidades."),
+            vm.remoto
+        )
+    }
+
+    /** Caso RDA-3: si el endpoint falla, Reintentar repite la consulta de categoría. */
+    @Test
+    fun consultarCategoriaConErrorSePuedeReintentar() = runTest(dispatcher) {
+        val vm = crearVm()
+        advanceUntilIdle()
+        repo.resumen = { Result.Error("El servidor no está disponible (HTTP 503). Inténtalo más tarde.") }
+
+        vm.consultarResumenCategoria()
+        advanceUntilIdle()
+        assertEquals(AccionRemota.RESUMEN_CATEGORIA, (vm.remoto as EstadoRemoto.Error).accion)
+
+        repo.resumen = { Result.Success(ResumenCategoria("Laptops", 1, 1)) }
+        vm.reintentarRemoto()
+        advanceUntilIdle()
+        assertTrue(vm.remoto is EstadoRemoto.Exito)
     }
 
     @Test
@@ -195,6 +230,10 @@ private class RepositorioRemotoFalso(activo: Asset) : AssetRepository {
         descargas++
         return descarga()
     }
+
+    var resumen: suspend () -> Result<ResumenCategoria> = { Result.Success(ResumenCategoria("Laptops", 3, 7)) }
+
+    override suspend fun fetchCategorySummary(category: String): Result<ResumenCategoria> = resumen()
 
     override suspend fun pushToServer(id: String): Result<ResultadoEnvio> {
         envios++

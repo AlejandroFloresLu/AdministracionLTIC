@@ -28,6 +28,7 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
+import ec.edu.puce.scantech.domain.usecase.ConsultarResumenCategoriaUseCase
 
 /**
  * [RDA-1 Tema 4: Ciclo de Vida y Resiliencia ante Cambios de Configuración]
@@ -56,7 +57,8 @@ class AssetDetailViewModel(
     private val guardarObservacionesUseCase: GuardarObservacionesUseCase,
     private val actualizarDesdeServidorUseCase: ActualizarDesdeServidorUseCase,
     private val enviarAlServidorUseCase: EnviarAlServidorUseCase,
-    private val savedStateHandle: SavedStateHandle
+    private val savedStateHandle: SavedStateHandle,
+    private val consultarResumenCategoriaUseCase: ConsultarResumenCategoriaUseCase
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow<AssetDetailUiState>(AssetDetailUiState.Loading)
@@ -177,11 +179,32 @@ class AssetDetailViewModel(
         }
     }
 
+    /**
+     * Caso RDA-3: "Consultar categoría en el servidor". Lanza `GET /assets/resumen?category=` en
+     * viewModelScope y mapea la respuesta a la jerarquía sellada EstadoRemoto (Cargando → Éxito/Error).
+     */
+    fun consultarResumenCategoria() {
+        if (remoto.value is EstadoRemoto.Cargando || eliminando.value) return
+        val categoria = (_uiState.value as? AssetDetailUiState.Success)?.asset?.category ?: return
+        remoto.value = EstadoRemoto.Cargando(AccionRemota.RESUMEN_CATEGORIA)
+        viewModelScope.launch {
+            remoto.value = when (val resultado = consultarResumenCategoriaUseCase(categoria)) {
+                is Result.Success -> EstadoRemoto.Exito(
+                    AccionRemota.RESUMEN_CATEGORIA,
+                    "En el servidor, ${resultado.data.categoria} tiene ${resultado.data.totalActivos} activos " +
+                        "y ${resultado.data.totalUnidades} unidades."
+                )
+                is Result.Error -> EstadoRemoto.Error(AccionRemota.RESUMEN_CATEGORIA, resultado.message)
+            }
+        }
+    }
+
     /** "Reintentar" del error remoto: repite la misma acción que falló. */
     fun reintentarRemoto() {
         when ((remoto.value as? EstadoRemoto.Error)?.accion) {
             AccionRemota.DESCARGAR -> actualizarDesdeServidor()
             AccionRemota.ENVIAR -> enviarAlServidor()
+            AccionRemota.RESUMEN_CATEGORIA -> consultarResumenCategoria()
             null -> Unit
         }
     }
@@ -325,7 +348,8 @@ class AssetDetailViewModel(
                     guardarObservacionesUseCase = GuardarObservacionesUseCase(repository),
                     actualizarDesdeServidorUseCase = ActualizarDesdeServidorUseCase(repository),
                     enviarAlServidorUseCase = EnviarAlServidorUseCase(repository),
-                    savedStateHandle = createSavedStateHandle()
+                    savedStateHandle = createSavedStateHandle(),
+                    consultarResumenCategoriaUseCase = ConsultarResumenCategoriaUseCase(repository)
                 )
             }
         }

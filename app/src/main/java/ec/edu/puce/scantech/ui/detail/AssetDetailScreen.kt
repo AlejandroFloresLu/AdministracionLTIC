@@ -83,6 +83,7 @@ import ec.edu.puce.scantech.ui.components.LoadingIndicator
 import ec.edu.puce.scantech.ui.inventory.EstadoOperativoBadge
 import ec.edu.puce.scantech.ui.inventory.SyncBadge
 import ec.edu.puce.scantech.ui.theme.ScanTechTheme
+import androidx.compose.material.icons.rounded.Insights
 
 /**
  * [RDA-1 Tema 4: Persistencia con rememberSaveable y Ciclo de Vida]
@@ -193,6 +194,7 @@ fun AssetDetailScreen(
                 remoto = state.remoto,
                 onActualizarDesdeServidor = viewModel::actualizarDesdeServidor,
                 onEnviarAlServidor = viewModel::enviarAlServidor,
+                onConsultarCategoria = viewModel::consultarResumenCategoria,
                 onReintentarRemoto = viewModel::reintentarRemoto,
                 eliminando = state.isDeleting,
                 modifier = modifier
@@ -223,6 +225,7 @@ fun AssetDetailContent(
     onDeleteConfirmed: () -> Unit,
     onActualizarDesdeServidor: () -> Unit,
     onEnviarAlServidor: () -> Unit,
+    onConsultarCategoria: () -> Unit = {},
     onReintentarRemoto: () -> Unit,
     modifier: Modifier = Modifier,
     remoto: EstadoRemoto = EstadoRemoto.Inactivo,
@@ -304,6 +307,7 @@ fun AssetDetailContent(
                 habilitado = !eliminando,
                 onActualizar = onActualizarDesdeServidor,
                 onEnviar = onEnviarAlServidor,
+                onConsultarCategoria = onConsultarCategoria,
                 onReintentar = onReintentarRemoto
             )
 
@@ -473,7 +477,8 @@ private fun SincronizacionRemotaCard(
     onActualizar: () -> Unit,
     onEnviar: () -> Unit,
     onReintentar: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onConsultarCategoria: () -> Unit = {}
 ) {
     val cargando = remoto is EstadoRemoto.Cargando
     DetailSectionCard(
@@ -492,7 +497,7 @@ private fun SincronizacionRemotaCard(
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                 Text(
                     text = stringResource(
-                        if (remoto.accion == AccionRemota.DESCARGAR) R.string.remote_loading_get else R.string.remote_loading_send
+                        if (remoto.accion == AccionRemota.ENVIAR) R.string.remote_loading_send else R.string.remote_loading_get
                     ),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -560,6 +565,19 @@ private fun SincronizacionRemotaCard(
                 Icon(imageVector = Icons.Rounded.CloudUpload, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(text = stringResource(R.string.remote_action_send), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            // Caso RDA-3: botón del nuevo endpoint GET /assets/resumen?category=
+            OutlinedButton(
+                onClick = onConsultarCategoria,
+                enabled = habilitado && !cargando,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp),
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Icon(imageVector = Icons.Rounded.Insights, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(text = stringResource(R.string.remote_action_category), maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
     }

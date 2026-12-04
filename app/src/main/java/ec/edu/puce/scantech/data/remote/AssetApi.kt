@@ -29,6 +29,13 @@ interface AssetApi {
     @GET("assets")
     suspend fun obtenerCambios(@Query("updatedSince") updatedSince: Long): List<AssetDto>
 
+    /**
+     * [Caso RDA-3: nuevo endpoint] `GET /assets/resumen?category=Laptops`: totales de una
+     * categoría calculados por el servidor. `@Query` agrega el parámetro a la URL.
+     */
+    @GET("assets/resumen")
+    suspend fun obtenerResumenCategoria(@Query("category") categoria: String): ResumenCategoriaDto
+
     /** `GET /assets/{id}`: un activo; HTTP 404 si no existe o fue dado de baja. */
     @GET("assets/{id}")
     suspend fun obtenerActivo(@Path("id") id: String): AssetDto

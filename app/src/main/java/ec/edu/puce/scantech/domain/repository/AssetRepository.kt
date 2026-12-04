@@ -3,6 +3,7 @@ package ec.edu.puce.scantech.domain.repository
 import ec.edu.puce.scantech.domain.Result
 import ec.edu.puce.scantech.domain.model.Asset
 import kotlinx.coroutines.flow.Flow
+import ec.edu.puce.scantech.domain.model.ResumenCategoria
 
 /** Operación que el servidor no aceptó; se conserva en la cola para revisarla o reintentarla. */
 data class RechazoSync(val assetId: String, val motivo: String)
@@ -107,5 +108,12 @@ interface AssetRepository {
      * Si falla la red, los cambios siguen en la cola para la sincronización automática.
      */
     suspend fun pushToServer(id: String): Result<ResultadoEnvio> =
+        Result.Error("Este repositorio no se conecta con el servidor")
+
+    /**
+     * [Caso RDA-3: nuevo endpoint] Consulta al servidor los totales de una categoría
+     * (`GET /assets/resumen?category=`). Solo lectura: no modifica Room.
+     */
+    suspend fun fetchCategorySummary(category: String): Result<ResumenCategoria> =
         Result.Error("Este repositorio no se conecta con el servidor")
 }

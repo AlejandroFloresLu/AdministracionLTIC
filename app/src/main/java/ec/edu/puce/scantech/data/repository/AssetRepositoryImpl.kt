@@ -33,6 +33,8 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.Json
 import retrofit2.HttpException
 import java.io.IOException
+import ec.edu.puce.scantech.domain.model.ResumenCategoria
+import ec.edu.puce.scantech.domain.map
 
 /**
  * Implementación de [AssetRepository] sobre Room + Retrofit.
@@ -210,6 +212,11 @@ class AssetRepositoryImpl(
     }
 
     // ------------------------------------------------- Operaciones remotas por activo (#54)
+
+    // Caso RDA-3: llamada de solo lectura en Dispatchers.IO; los errores de red los clasifica llamadaSegura
+    override suspend fun fetchCategorySummary(category: String): Result<ResumenCategoria> =
+        llamadaSegura(io) { api.obtenerResumenCategoria(category) }
+            .map { ResumenCategoria(it.categoria, it.totalActivos, it.totalUnidades) }
 
     override suspend fun refreshFromServer(id: String): Result<ResultadoDescarga> = candadoSync.withLock {
         when (val remoto = llamadaSegura(io) { api.obtenerActivo(id) }) {

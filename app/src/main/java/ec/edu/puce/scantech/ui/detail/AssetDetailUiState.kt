@@ -54,7 +54,10 @@ enum class AccionRemota {
     DESCARGAR,
 
     /** `POST`, `PUT` o `DELETE` según los cambios pendientes: "Enviar al servidor". */
-    ENVIAR
+    ENVIAR,
+
+    /** [Caso RDA-3: nuevo endpoint] `GET /assets/resumen?category=`: "Consultar categoría". */
+    RESUMEN_CATEGORIA
 }
 
 /**
