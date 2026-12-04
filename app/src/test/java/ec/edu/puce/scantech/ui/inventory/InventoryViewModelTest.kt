@@ -3,8 +3,10 @@ package ec.edu.puce.scantech.ui.inventory
 import androidx.lifecycle.SavedStateHandle
 import ec.edu.puce.scantech.domain.Result
 import ec.edu.puce.scantech.domain.model.Asset
+import ec.edu.puce.scantech.domain.model.SyncStatus
 import ec.edu.puce.scantech.domain.repository.AssetRepository
 import ec.edu.puce.scantech.domain.repository.SyncSummary
+import ec.edu.puce.scantech.domain.usecase.ObtenerActivosPendientesUseCase
 import ec.edu.puce.scantech.domain.usecase.ObtenerActivosUseCase
 import ec.edu.puce.scantech.domain.usecase.ObtenerResumenInventarioUseCase
 import ec.edu.puce.scantech.domain.usecase.SincronizarAhoraUseCase
@@ -53,7 +55,8 @@ class InventoryViewModelTest {
             ObtenerActivosUseCase(repo),
             ObtenerResumenInventarioUseCase(repo, dispatcher),
             SincronizarAhoraUseCase(programador),
-            ObservarConexionUseCase(monitor)
+            ObservarConexionUseCase(monitor),
+            ObtenerActivosPendientesUseCase(repo)
         )
     }
 
@@ -122,6 +125,27 @@ class InventoryViewModelTest {
         runCurrent()
 
         assertEquals("" to null, repo.consultas.last())
+    }
+
+    /** Caso RDA-3: el Switch cambia de flujo y solo deja los activos pendientes de sincronizar. */
+    @Test
+    fun elSwitchSoloPendientesFiltraLosSincronizados() = runTest(dispatcher) {
+        repo.base.value = listOf(
+            activo("LTIC-000001", "Laptop Dell").copy(syncStatus = SyncStatus.SYNCED),
+            activo("LTIC-000002", "Laptop HP").copy(syncStatus = SyncStatus.PENDING_CREATE)
+        )
+        observar()
+        advanceUntilIdle()
+        assertEquals(2, (vm.uiState.value as InventoryUiState.Success).activos.size)
+
+        vm.onSoloPendientesChange(true)
+        advanceUntilIdle()
+
+        assertEquals(
+            listOf("LTIC-000002"),
+            (vm.uiState.value as InventoryUiState.Success).activos.map { it.qrCode }
+        )
+        assertEquals(true, vm.soloPendientes.value)
     }
 
     @Test

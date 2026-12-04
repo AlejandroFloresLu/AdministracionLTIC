@@ -11,6 +11,7 @@ import ec.edu.puce.scantech.appContainer
 import ec.edu.puce.scantech.domain.model.Asset
 import ec.edu.puce.scantech.domain.model.ResumenInventario
 import ec.edu.puce.scantech.domain.usecase.ObservarConexionUseCase
+import ec.edu.puce.scantech.domain.usecase.ObtenerActivosPendientesUseCase
 import ec.edu.puce.scantech.domain.usecase.ObtenerActivosUseCase
 import ec.edu.puce.scantech.domain.usecase.ObtenerResumenInventarioUseCase
 import ec.edu.puce.scantech.domain.usecase.SincronizarAhoraUseCase
@@ -50,7 +51,8 @@ class InventoryViewModel(
     private val obtenerActivosUseCase: ObtenerActivosUseCase,
     obtenerResumenInventarioUseCase: ObtenerResumenInventarioUseCase,
     private val sincronizarAhoraUseCase: SincronizarAhoraUseCase,
-    observarConexionUseCase: ObservarConexionUseCase
+    observarConexionUseCase: ObservarConexionUseCase,
+    private val obtenerActivosPendientesUseCase: ObtenerActivosPendientesUseCase
 ) : ViewModel() {
 
     /**
@@ -114,6 +116,13 @@ class InventoryViewModel(
     val selectedCategory: StateFlow<String> =
         savedStateHandle.getStateFlow(KEY_SELECTED_CATEGORY, CATEGORIA_TODAS)
 
+    /**
+     * Caso RDA-3: estado del Switch "Solo pendientes". Vive en SavedStateHandle, así sobrevive
+     * a la rotación y a la muerte del proceso igual que la búsqueda.
+     */
+    val soloPendientes: StateFlow<Boolean> =
+        savedStateHandle.getStateFlow(KEY_SOLO_PENDIENTES, false)
+
     /** Se incrementa en [reintentar] para volver a suscribirse a Room tras un error. */
     private val reintentos = MutableStateFlow(0)
 
@@ -135,11 +144,21 @@ class InventoryViewModel(
         .distinctUntilChanged()
 
     val uiState: StateFlow<InventoryUiState> =
-        combine(textoConDebounce, selectedCategory, reintentos) { texto, categoria, _ ->
-            Filtro(texto, categoria.takeUnless { it.equals(CATEGORIA_TODAS, ignoreCase = true) })
+        combine(textoConDebounce, selectedCategory, soloPendientes, reintentos) { texto, categoria, pendientes, _ ->
+            Filtro(
+                texto = texto,
+                categoria = categoria.takeUnless { it.equals(CATEGORIA_TODAS, ignoreCase = true) },
+                soloPendientes = pendientes
+            )
         }
             .flatMapLatest { filtro ->
-                obtenerActivosUseCase(query = filtro.texto, category = filtro.categoria)
+                // Caso RDA-3: flatMapLatest cancela la consulta anterior y se suscribe al flujo elegido
+                val fuente = if (filtro.soloPendientes) {
+                    obtenerActivosPendientesUseCase(query = filtro.texto, category = filtro.categoria)
+                } else {
+                    obtenerActivosUseCase(query = filtro.texto, category = filtro.categoria)
+                }
+                fuente
                     .map<List<Asset>, InventoryUiState> {
                         InventoryUiState.Success(activos = it, hayFiltros = filtro.activo)
                     }
@@ -161,6 +180,11 @@ class InventoryViewModel(
         savedStateHandle[KEY_SELECTED_CATEGORY] = newCategory
     }
 
+    /** Caso RDA-3: evento del Switch. La UI solo avisa; el ViewModel guarda el estado. */
+    fun onSoloPendientesChange(activo: Boolean) {
+        savedStateHandle[KEY_SOLO_PENDIENTES] = activo
+    }
+
     fun clearSearchQuery() {
         savedStateHandle[KEY_SEARCH_QUERY] = ""
     }
@@ -176,13 +200,14 @@ class InventoryViewModel(
         reintentos.value++
     }
 
-    private data class Filtro(val texto: String, val categoria: String?) {
-        val activo: Boolean get() = texto.isNotEmpty() || categoria != null
+    private data class Filtro(val texto: String, val categoria: String?, val soloPendientes: Boolean) {
+        val activo: Boolean get() = texto.isNotEmpty() || categoria != null || soloPendientes
     }
 
     companion object {
         private const val KEY_SEARCH_QUERY = "key_inventory_search_query"
         private const val KEY_SELECTED_CATEGORY = "key_inventory_selected_category"
+        private const val KEY_SOLO_PENDIENTES = "key_inventory_solo_pendientes"
 
         /** Espera tras la última tecla antes de consultar Room. */
         const val DEBOUNCE_BUSQUEDA_MS = 300L
@@ -200,7 +225,8 @@ class InventoryViewModel(
                     obtenerActivosUseCase = ObtenerActivosUseCase(repository),
                     obtenerResumenInventarioUseCase = ObtenerResumenInventarioUseCase(repository),
                     sincronizarAhoraUseCase = SincronizarAhoraUseCase(container.programadorSync),
-                    observarConexionUseCase = ObservarConexionUseCase(container.monitorConectividad)
+                    observarConexionUseCase = ObservarConexionUseCase(container.monitorConectividad),
+                    obtenerActivosPendientesUseCase = ObtenerActivosPendientesUseCase(repository)
                 )
             }
         }

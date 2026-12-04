@@ -51,6 +51,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.Switch
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -95,6 +96,7 @@ fun InventoryDashboardScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
     val selectedCategory by viewModel.selectedCategory.collectAsStateWithLifecycle()
+    val soloPendientes by viewModel.soloPendientes.collectAsStateWithLifecycle()
     val resumen by viewModel.resumen.collectAsStateWithLifecycle()
     val estadoSync by viewModel.estadoSync.collectAsStateWithLifecycle()
     val resultadoSync by viewModel.resultadoSync.collectAsStateWithLifecycle()
@@ -207,6 +209,15 @@ fun InventoryDashboardScreen(
                 selectedCategory = selectedCategory,
                 onCategorySelect = viewModel::onCategorySelect,
                 modifier = Modifier.fillMaxWidth()
+            )
+
+            // Caso RDA-3: Switch de filtro reactivo (el estado baja, el evento sube)
+            SoloPendientesSwitch(
+                checked = soloPendientes,
+                onCheckedChange = viewModel::onSoloPendientesChange,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
             )
 
             // totales calculados fuera del hilo principal
@@ -625,5 +636,29 @@ fun BannerSinConexion(
                 )
             }
         }
+    }
+}
+
+/**
+ * Caso RDA-3: interruptor sin estado propio (Stateless). Recibe `checked` y emite el cambio;
+ * la fuente de verdad es el ViewModel (SavedStateHandle).
+ */
+@Composable
+fun SoloPendientesSwitch(
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(
+            text = stringResource(R.string.filter_pending_only),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+        Switch(checked = checked, onCheckedChange = onCheckedChange)
     }
 }

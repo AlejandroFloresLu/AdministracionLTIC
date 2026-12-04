@@ -65,6 +65,13 @@ class AssetRepositoryImpl(
             category = category?.takeIf { it.isNotBlank() }
         ).map { it.toDomain() }
 
+    // Caso RDA-3: la consulta filtra en SQLite (Room), no en memoria
+    override fun observePendingAssets(query: String, category: String?): Flow<List<Asset>> =
+        assetDao.observePendingAssets(
+            query = AssetDao.escaparLike(query.trim()),
+            category = category?.takeIf { it.isNotBlank() }
+        ).map { it.toDomain() }
+
     override fun observeById(id: String): Flow<Asset?> =
         assetDao.observeById(id).map { it?.toDomain() }
 

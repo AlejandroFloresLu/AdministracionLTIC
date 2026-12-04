@@ -2,7 +2,9 @@ package ec.edu.puce.scantech.domain.repository
 
 import ec.edu.puce.scantech.domain.Result
 import ec.edu.puce.scantech.domain.model.Asset
+import ec.edu.puce.scantech.domain.model.SyncStatus
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 
 /** Operación que el servidor no aceptó; se conserva en la cola para revisarla o reintentarla. */
 data class RechazoSync(val assetId: String, val motivo: String)
@@ -63,6 +65,14 @@ interface AssetRepository {
 
     /** Catálogo sin borrados. [query] vacío = sin filtro de texto; [category] nulo = todas. */
     fun observeAssets(query: String = "", category: String? = null): Flow<List<Asset>>
+
+    /**
+     * [Caso RDA-3: filtro reactivo] Catálogo solo con activos pendientes de sincronizar.
+     * La implementación real usa una consulta de Room; esta por defecto filtra en memoria para
+     * que los repositorios de prueba no tengan que implementarla.
+     */
+    fun observePendingAssets(query: String = "", category: String? = null): Flow<List<Asset>> =
+        observeAssets(query, category).map { activos -> activos.filter { it.syncStatus != SyncStatus.SYNCED } }
 
     /** Emite el activo o `null` si no existe o fue dado de baja. */
     fun observeById(id: String): Flow<Asset?>
