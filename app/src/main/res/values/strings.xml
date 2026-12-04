@@ -81,9 +81,11 @@
     <string name="sync_status_pending_delete">Pendiente Eliminar</string>
     <string name="inventory_summary">%1$d activos · %2$d unidades · %3$d pendientes</string>
     <string name="sync_now">Sincronizar ahora</string>
+    <string name="sync_in_progress">Sincronizando inventario con el servidor…</string>
     <string name="sync_done">Sincronización completa: %1$d enviados, %2$d recibidos</string>
     <string name="sync_done_with_review">Sincronización completa: %1$d enviados, %2$d recibidos, %3$d en revisión</string>
     <string name="sync_failed">No se pudo sincronizar: %1$s</string>
+    <string name="dismiss_action">Ocultar</string>
     <string name="offline_banner_title">Sin conexión: trabajando con datos locales</string>
     <plurals name="offline_banner_pending">
         <item quantity="one">%1$d cambio se subirá cuando vuelva la red</item>

@@ -8,13 +8,18 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import ec.edu.puce.scantech.appContainer
+import ec.edu.puce.scantech.domain.Result
 import ec.edu.puce.scantech.domain.model.Asset
 import ec.edu.puce.scantech.domain.model.ResumenInventario
 import ec.edu.puce.scantech.domain.usecase.ObservarConexionUseCase
 import ec.edu.puce.scantech.domain.usecase.ObtenerActivosUseCase
 import ec.edu.puce.scantech.domain.usecase.ObtenerResumenInventarioUseCase
+import ec.edu.puce.scantech.domain.usecase.SincronizarActivosUseCase
 import ec.edu.puce.scantech.domain.usecase.SincronizarAhoraUseCase
 import ec.edu.puce.scantech.domain.sync.EstadoSincronizacion
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -29,6 +34,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.withContext
 
 /**
  * ViewModel del Catálogo de Inventario: búsqueda y filtros reactivos sobre Room
@@ -50,7 +56,9 @@ class InventoryViewModel(
     private val obtenerActivosUseCase: ObtenerActivosUseCase,
     obtenerResumenInventarioUseCase: ObtenerResumenInventarioUseCase,
     private val sincronizarAhoraUseCase: SincronizarAhoraUseCase,
-    observarConexionUseCase: ObservarConexionUseCase
+    observarConexionUseCase: ObservarConexionUseCase,
+    private val sincronizarActivosUseCase: SincronizarActivosUseCase? = null,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
 ) : ViewModel() {
 
     /**
@@ -71,6 +79,10 @@ class InventoryViewModel(
     /** Resultado de una sincronización pedida con el botón, para mostrarlo una vez en un Snackbar. */
     private val _resultadoSync = MutableStateFlow<EstadoSincronizacion?>(null)
     val resultadoSync: StateFlow<EstadoSincronizacion?> = _resultadoSync.asStateFlow()
+
+    /** Estado tipado de la sincronización remota (Idle / Loading / Success / Error). */
+    private val _syncUiState = MutableStateFlow<SyncUiState>(SyncUiState.Idle)
+    val syncUiState: StateFlow<SyncUiState> = _syncUiState.asStateFlow()
 
     /** `true` desde que el usuario toca el botón hasta que llega el resultado de esa ronda. */
     private var esperandoResultado = false
@@ -93,10 +105,34 @@ class InventoryViewModel(
 
     /** Disparador manual. Se ignora si ya hay una sincronización en camino. */
     fun sincronizarAhora() {
+        if (sincronizarActivosUseCase != null) {
+            if (_syncUiState.value is SyncUiState.Loading) return
+            _syncUiState.value = SyncUiState.Loading
+            viewModelScope.launch {
+                val resultado = try {
+                    withContext(ioDispatcher) { sincronizarActivosUseCase() }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Result.Error(e.message ?: "No se pudo sincronizar", e)
+                }
+                _syncUiState.value = when (resultado) {
+                    is Result.Success -> SyncUiState.Success(resultado.data)
+                    is Result.Error -> SyncUiState.Error(resultado.message)
+                }
+            }
+            return
+        }
+
         if (_estadoSync.value.enProgreso) return
         rondaAnterior = _estadoSync.value.ronda()
         esperandoResultado = true
         sincronizarAhoraUseCase()
+    }
+
+    /** Restablece el indicador de sincronización manual a [SyncUiState.Idle]. */
+    fun limpiarEstadoSync() {
+        _syncUiState.value = SyncUiState.Idle
     }
 
     /** La UI ya mostró [resultadoSync]. */
@@ -200,7 +236,8 @@ class InventoryViewModel(
                     obtenerActivosUseCase = ObtenerActivosUseCase(repository),
                     obtenerResumenInventarioUseCase = ObtenerResumenInventarioUseCase(repository),
                     sincronizarAhoraUseCase = SincronizarAhoraUseCase(container.programadorSync),
-                    observarConexionUseCase = ObservarConexionUseCase(container.monitorConectividad)
+                    observarConexionUseCase = ObservarConexionUseCase(container.monitorConectividad),
+                    sincronizarActivosUseCase = SincronizarActivosUseCase(repository)
                 )
             }
         }

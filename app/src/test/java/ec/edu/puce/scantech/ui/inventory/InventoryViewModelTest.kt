@@ -7,9 +7,11 @@ import ec.edu.puce.scantech.domain.repository.AssetRepository
 import ec.edu.puce.scantech.domain.repository.SyncSummary
 import ec.edu.puce.scantech.domain.usecase.ObtenerActivosUseCase
 import ec.edu.puce.scantech.domain.usecase.ObtenerResumenInventarioUseCase
+import ec.edu.puce.scantech.domain.usecase.SincronizarActivosUseCase
 import ec.edu.puce.scantech.domain.usecase.SincronizarAhoraUseCase
 import ec.edu.puce.scantech.domain.sync.EstadoSincronizacion
 import ec.edu.puce.scantech.domain.sync.ProgramadorSync
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -267,6 +269,52 @@ class InventoryViewModelTest {
         assertEquals(0, programador.manuales)
     }
 
+    @Test
+    fun syncUiStateTransicionaDeIdleALoadingYSuccess() = runTest(dispatcher) {
+        val respuesta = CompletableDeferred<Result<SyncSummary>>()
+        repo.syncHandler = { respuesta.await() }
+        val vmConSync = InventoryViewModel(
+            SavedStateHandle(),
+            ObtenerActivosUseCase(repo),
+            ObtenerResumenInventarioUseCase(repo, dispatcher),
+            SincronizarAhoraUseCase(programador),
+            ObservarConexionUseCase(monitor),
+            SincronizarActivosUseCase(repo),
+            dispatcher
+        )
+
+        assertEquals(SyncUiState.Idle, vmConSync.syncUiState.value)
+
+        vmConSync.sincronizarAhora()
+        runCurrent()
+        assertEquals(SyncUiState.Loading, vmConSync.syncUiState.value)
+
+        val resumen = SyncSummary(sent = 1, rejected = emptyList(), received = 6, needsReview = emptyList())
+        respuesta.complete(Result.Success(resumen))
+        advanceUntilIdle()
+
+        assertEquals(SyncUiState.Success(resumen), vmConSync.syncUiState.value)
+    }
+
+    @Test
+    fun syncUiStateEmiteErrorCuandoFallaLaRed() = runTest(dispatcher) {
+        repo.syncHandler = { Result.Error("Sin conexión con el servidor.") }
+        val vmConSync = InventoryViewModel(
+            SavedStateHandle(),
+            ObtenerActivosUseCase(repo),
+            ObtenerResumenInventarioUseCase(repo, dispatcher),
+            SincronizarAhoraUseCase(programador),
+            ObservarConexionUseCase(monitor),
+            SincronizarActivosUseCase(repo),
+            dispatcher
+        )
+
+        vmConSync.sincronizarAhora()
+        advanceUntilIdle()
+
+        assertEquals(SyncUiState.Error("Sin conexión con el servidor."), vmConSync.syncUiState.value)
+    }
+
     private class MonitorFalso : MonitorConectividad {
         val conectado = MutableStateFlow(true)
         override fun observarConexion(): Flow<Boolean> = conectado
@@ -301,6 +349,9 @@ class InventoryViewModelTest {
         val base = MutableStateFlow<List<Asset>>(emptyList())
         val consultas = mutableListOf<Pair<String, String?>>()
         var fallar = false
+        var syncHandler: suspend () -> Result<SyncSummary> = {
+            Result.Success(SyncSummary(0, emptyList(), 0, emptyList()))
+        }
 
         override fun observeAssets(query: String, category: String?): Flow<List<Asset>> {
             consultas += query to category
@@ -321,6 +372,6 @@ class InventoryViewModelTest {
         override suspend fun update(asset: Asset): Result<Asset> = error("no usado")
         override suspend fun updateObservations(id: String, observations: String?): Result<Asset> = error("no usado")
         override suspend fun delete(id: String): Result<Unit> = error("no usado")
-        override suspend fun sync(): Result<SyncSummary> = error("no usado")
+        override suspend fun sync(): Result<SyncSummary> = syncHandler()
     }
 }

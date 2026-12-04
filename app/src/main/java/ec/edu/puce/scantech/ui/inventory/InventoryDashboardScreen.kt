@@ -32,9 +32,11 @@ import androidx.compose.material.icons.rounded.Devices
 import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.Laptop
 import androidx.compose.material.icons.rounded.QrCodeScanner
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Router
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -51,6 +53,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -97,6 +100,7 @@ fun InventoryDashboardScreen(
     val selectedCategory by viewModel.selectedCategory.collectAsStateWithLifecycle()
     val resumen by viewModel.resumen.collectAsStateWithLifecycle()
     val estadoSync by viewModel.estadoSync.collectAsStateWithLifecycle()
+    val syncUiState by viewModel.syncUiState.collectAsStateWithLifecycle()
     val resultadoSync by viewModel.resultadoSync.collectAsStateWithLifecycle()
     val hayConexion by viewModel.hayConexion.collectAsStateWithLifecycle()
 
@@ -129,11 +133,12 @@ fun InventoryDashboardScreen(
                     )
                 },
                 actions = {
+                    val sincronizando = syncUiState is SyncUiState.Loading || estadoSync.enProgreso
                     IconButton(
                         onClick = viewModel::sincronizarAhora,
-                        enabled = !estadoSync.enProgreso
+                        enabled = !sincronizando
                     ) {
-                        if (estadoSync.enProgreso) {
+                        if (sincronizando) {
                             CircularProgressIndicator(
                                 modifier = Modifier.size(20.dp),
                                 strokeWidth = 2.dp
@@ -190,6 +195,16 @@ fun InventoryDashboardScreen(
                         .padding(horizontal = 16.dp, vertical = 4.dp)
                 )
             }
+
+            // Estado tipado de sincronización remota bajo UDF con when exhaustivo
+            SyncStatusBanner(
+                syncUiState = syncUiState,
+                onRetry = viewModel::sincronizarAhora,
+                onDismiss = viewModel::limpiarEstadoSync,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp)
+            )
 
             // Tarea #9: Barra de búsqueda con State Hoisting estricto
             SearchBarSection(
@@ -585,7 +600,157 @@ private fun mensajeDeSync(resultado: EstadoSincronizacion): String? = when (resu
         stringResource(R.string.sync_done, resultado.enviadas, resultado.recibidas)
     }
     is EstadoSincronizacion.Fallida -> stringResource(R.string.sync_failed, resultado.mensaje)
-    else -> null
+    EstadoSincronizacion.Inactiva,
+    EstadoSincronizacion.EnEspera,
+    EstadoSincronizacion.Reintentando,
+    EstadoSincronizacion.EnCurso -> null
+}
+
+/**
+ * Renderiza de forma exhaustiva la jerarquía cerrada [SyncUiState] sin ramas `else`.
+ */
+@Composable
+fun SyncStatusBanner(
+    syncUiState: SyncUiState,
+    onRetry: () -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    when (syncUiState) {
+        is SyncUiState.Idle -> Unit
+
+        is SyncUiState.Loading -> ElevatedCard(
+            modifier = modifier,
+            shape = MaterialTheme.shapes.medium
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
+            ) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(20.dp),
+                    strokeWidth = 2.5.dp,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Spacer(modifier = Modifier.width(12.dp))
+                Text(
+                    text = stringResource(R.string.sync_in_progress),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
+        }
+
+        is SyncUiState.Success -> Surface(
+            color = MaterialTheme.colorScheme.primaryContainer,
+            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+            shape = MaterialTheme.shapes.medium,
+            modifier = modifier
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, top = 8.dp, end = 8.dp, bottom = 8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.CloudDone,
+                    contentDescription = null,
+                    modifier = Modifier.size(20.dp)
+                )
+                Spacer(modifier = Modifier.width(10.dp))
+                Text(
+                    text = if (syncUiState.summary.rejected.isNotEmpty()) {
+                        stringResource(
+                            R.string.sync_done_with_review,
+                            syncUiState.summary.sent,
+                            syncUiState.summary.received,
+                            syncUiState.summary.rejected.size
+                        )
+                    } else {
+                        stringResource(
+                            R.string.sync_done,
+                            syncUiState.summary.sent,
+                            syncUiState.summary.received
+                        )
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.weight(1f)
+                )
+                IconButton(onClick = onDismiss) {
+                    Icon(
+                        imageVector = Icons.Rounded.Clear,
+                        contentDescription = stringResource(R.string.dismiss_action),
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+        }
+
+        is SyncUiState.Error -> Surface(
+            color = MaterialTheme.colorScheme.errorContainer,
+            contentColor = MaterialTheme.colorScheme.onErrorContainer,
+            shape = MaterialTheme.shapes.medium,
+            modifier = modifier
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, top = 12.dp, end = 8.dp, bottom = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.CloudOff,
+                        contentDescription = null,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Text(
+                        text = syncUiState.message,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    TextButton(
+                        onClick = onDismiss,
+                        colors = ButtonDefaults.textButtonColors(
+                            contentColor = MaterialTheme.colorScheme.onErrorContainer
+                        )
+                    ) {
+                        Text(text = stringResource(R.string.dismiss_action))
+                    }
+                    TextButton(
+                        onClick = onRetry,
+                        colors = ButtonDefaults.textButtonColors(
+                            contentColor = MaterialTheme.colorScheme.onErrorContainer
+                        )
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(R.string.retry_button),
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+        }
+    }
 }
 
 /**

@@ -488,8 +488,11 @@ private fun SincronizacionRemotaCard(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
-            is EstadoRemoto.Cargando -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            is EstadoRemoto.Cargando -> Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.5.dp)
                 Text(
                     text = stringResource(
                         if (remoto.accion == AccionRemota.DESCARGAR) R.string.remote_loading_get else R.string.remote_loading_send

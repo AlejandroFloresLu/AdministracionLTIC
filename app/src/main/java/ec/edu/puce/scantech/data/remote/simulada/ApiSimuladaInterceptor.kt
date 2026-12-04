@@ -49,10 +49,10 @@ class ApiSimuladaInterceptor(
     override fun intercept(chain: Interceptor.Chain): Response {
         val peticion = chain.request()
 
+        if (latenciaMs > 0) Thread.sleep(latenciaMs)
         if (modoFalla == ModoFalla.SIN_RED || !hayRed()) {
             throw UnknownHostException("Sin red: no se pudo resolver ${peticion.url.host}")
         }
-        if (latenciaMs > 0) Thread.sleep(latenciaMs)
         if (modoFalla == ModoFalla.TIEMPO_AGOTADO) {
             throw SocketTimeoutException("El servidor simulado no respondió a tiempo")
         }
