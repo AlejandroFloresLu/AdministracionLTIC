@@ -42,12 +42,13 @@ private val _syncUiState = MutableStateFlow<SyncUiState>(SyncUiState.Idle)
 val syncUiState: StateFlow<SyncUiState> = _syncUiState.asStateFlow()
 
 fun sincronizarAhora() {
-    if (sincronizarActivosUseCase != null) {
+    val ejecutarSync = sincronizarActivosUseCase
+    if (ejecutarSync != null) {
         if (_syncUiState.value is SyncUiState.Loading) return
         _syncUiState.value = SyncUiState.Loading
         viewModelScope.launch {
             val resultado = try {
-                withContext(ioDispatcher) { sincronizarActivosUseCase() }
+                withContext(ioDispatcher) { ejecutarSync.invoke() }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
