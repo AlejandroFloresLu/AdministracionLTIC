@@ -73,6 +73,13 @@ sealed interface EstadoRemoto {
 
     /** Falló la llamada: mensaje claro y botón "Reintentar" que repite [accion]. */
     data class Error(val accion: AccionRemota, val mensaje: String) : EstadoRemoto
+
+    /**
+     * [Caso RDA-3: estado de red sellado] No hay internet (modo avión, sin Wi-Fi ni datos).
+     * Es distinto de [Error]: el servidor no falló, el teléfono no pudo llegar a él. Los cambios
+     * siguen guardados en Room y se envían solos al volver la red.
+     */
+    data class SinConexion(val accion: AccionRemota) : EstadoRemoto
 }
 
 /** Eventos de un solo uso del guardado de observaciones (se muestran como Snackbar). */

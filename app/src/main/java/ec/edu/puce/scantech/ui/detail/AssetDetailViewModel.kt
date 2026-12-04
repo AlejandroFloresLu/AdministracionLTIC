@@ -28,6 +28,8 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
+import java.io.IOException
+import java.net.SocketTimeoutException
 
 /**
  * [RDA-1 Tema 4: Ciclo de Vida y Resiliencia ante Cambios de Configuración]
@@ -160,7 +162,7 @@ class AssetDetailViewModel(
                     if (resultado.data == ResultadoDescarga.DADO_DE_BAJA) motivoAusencia = MENSAJE_BAJA_REMOTA
                     EstadoRemoto.Exito(AccionRemota.DESCARGAR, mensajeDescarga(resultado.data))
                 }
-                is Result.Error -> EstadoRemoto.Error(AccionRemota.DESCARGAR, resultado.message)
+                is Result.Error -> estadoDeError(AccionRemota.DESCARGAR, resultado)
             }
         }
     }
@@ -172,14 +174,31 @@ class AssetDetailViewModel(
         viewModelScope.launch {
             remoto.value = when (val resultado = enviarAlServidorUseCase(assetId)) {
                 is Result.Success -> EstadoRemoto.Exito(AccionRemota.ENVIAR, mensajeEnvio(resultado.data))
-                is Result.Error -> EstadoRemoto.Error(AccionRemota.ENVIAR, resultado.message)
+                is Result.Error -> estadoDeError(AccionRemota.ENVIAR, resultado)
             }
         }
     }
 
+    /**
+     * Caso RDA-3: traduce el error de la llamada a un estado sellado. Si la causa es una
+     * [IOException] (sin red, host inalcanzable) se muestra [EstadoRemoto.SinConexion];
+     * cualquier otro fallo (HTTP 4xx/5xx, tiempo agotado, JSON inválido) sigue siendo Error.
+     */
+    private fun estadoDeError(accion: AccionRemota, error: Result.Error): EstadoRemoto =
+        if (error.cause is IOException && error.cause !is SocketTimeoutException) {
+            EstadoRemoto.SinConexion(accion)
+        } else {
+            EstadoRemoto.Error(accion, error.message)
+        }
+
     /** "Reintentar" del error remoto: repite la misma acción que falló. */
     fun reintentarRemoto() {
-        when ((remoto.value as? EstadoRemoto.Error)?.accion) {
+        val accion = when (val estado = remoto.value) {
+            is EstadoRemoto.Error -> estado.accion
+            is EstadoRemoto.SinConexion -> estado.accion
+            else -> null
+        }
+        when (accion) {
             AccionRemota.DESCARGAR -> actualizarDesdeServidor()
             AccionRemota.ENVIAR -> enviarAlServidor()
             null -> Unit

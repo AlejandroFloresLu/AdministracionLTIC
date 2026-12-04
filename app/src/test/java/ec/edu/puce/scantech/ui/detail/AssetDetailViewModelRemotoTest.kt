@@ -96,6 +96,35 @@ class AssetDetailViewModelRemotoTest {
         assertEquals(0, repo.descargas)
     }
 
+    /** Caso RDA-3: sin red (IOException) se muestra SinConexion, no el Error genérico. */
+    @Test
+    fun sinRedSeMuestraSinConexionYReintentarFunciona() = runTest(dispatcher) {
+        val vm = crearVm()
+        advanceUntilIdle()
+        repo.descarga = { Result.Error("Sin conexión", java.net.UnknownHostException("sin red")) }
+
+        vm.actualizarDesdeServidor()
+        advanceUntilIdle()
+        assertEquals(EstadoRemoto.SinConexion(AccionRemota.DESCARGAR), vm.remoto)
+
+        repo.descarga = { Result.Success(ResultadoDescarga.ACTUALIZADO) }
+        vm.reintentarRemoto()
+        advanceUntilIdle()
+        assertTrue(vm.remoto is EstadoRemoto.Exito)
+    }
+
+    /** Caso RDA-3: un tiempo agotado no es falta de red: sigue siendo Error. */
+    @Test
+    fun tiempoAgotadoSigueSiendoError() = runTest(dispatcher) {
+        val vm = crearVm()
+        advanceUntilIdle()
+        repo.envio = { Result.Error("Tardó demasiado", java.net.SocketTimeoutException("timeout")) }
+
+        vm.enviarAlServidor()
+        advanceUntilIdle()
+        assertEquals(EstadoRemoto.Error(AccionRemota.ENVIAR, "Tardó demasiado"), vm.remoto)
+    }
+
     @Test
     fun noLanzaDosLlamadasMientrasHayUnaEnCurso() = runTest(dispatcher) {
         val vm = crearVm()

@@ -29,6 +29,7 @@ import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Place
 import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.WifiOff
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -504,6 +505,34 @@ private fun SincronizacionRemotaCard(
                 texto = remoto.mensaje,
                 color = MaterialTheme.colorScheme.primary
             )
+
+            // Caso RDA-3: rama nueva exigida por el `when` exhaustivo de la jerarquía sellada
+            is EstadoRemoto.SinConexion -> Surface(
+                color = MaterialTheme.colorScheme.tertiaryContainer,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(start = 12.dp, top = 12.dp, end = 4.dp, bottom = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    EstadoRemotoLinea(
+                        icono = Icons.Rounded.WifiOff,
+                        texto = stringResource(R.string.remote_offline),
+                        color = MaterialTheme.colorScheme.onTertiaryContainer
+                    )
+                    TextButton(
+                        onClick = onReintentar,
+                        enabled = habilitado,
+                        modifier = Modifier.align(Alignment.End),
+                        colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onTertiaryContainer)
+                    ) {
+                        Icon(imageVector = Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(text = stringResource(R.string.retry_button), fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
 
             is EstadoRemoto.Error -> Surface(
                 color = MaterialTheme.colorScheme.errorContainer,
