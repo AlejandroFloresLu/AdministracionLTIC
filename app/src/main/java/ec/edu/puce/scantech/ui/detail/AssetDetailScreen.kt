@@ -33,6 +33,8 @@ import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -40,7 +42,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -225,7 +226,7 @@ fun AssetDetailContent(
     onEnviarAlServidor: () -> Unit,
     onReintentarRemoto: () -> Unit,
     modifier: Modifier = Modifier,
-    remoto: EstadoRemoto = EstadoRemoto.Inactivo,
+    remoto: SyncUiState = SyncUiState.Idle,
     eliminando: Boolean = false,
     snackbarHostState: SnackbarHostState = remember { SnackbarHostState() },
     estadoOperativo: EstadoOperativo? = null
@@ -457,7 +458,7 @@ private fun AssetHeaderCard(
 }
 
 /**
- * Tarjeta de sincronización con el servicio web (#54). Stateless: dibuja [EstadoRemoto] de forma
+ * Tarjeta de sincronización con el servicio web (#54). Stateless: dibuja [SyncUiState] de forma
  * exhaustiva (Inactivo / Cargando / Exito / Error) y sube los eventos al ViewModel.
  *
  * - "Actualizar desde servidor" → `GET /assets/{id}`.
@@ -468,28 +469,31 @@ private fun AssetHeaderCard(
 @Composable
 private fun SincronizacionRemotaCard(
     sincronizado: Boolean,
-    remoto: EstadoRemoto,
+    remoto: SyncUiState,
     habilitado: Boolean,
     onActualizar: () -> Unit,
     onEnviar: () -> Unit,
     onReintentar: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val cargando = remoto is EstadoRemoto.Cargando
+    val cargando = remoto is SyncUiState.Loading
     DetailSectionCard(
         title = stringResource(R.string.remote_section_title),
         icon = Icons.Rounded.Cloud,
         modifier = modifier
     ) {
         when (remoto) {
-            EstadoRemoto.Inactivo -> EstadoRemotoLinea(
+            SyncUiState.Idle -> EstadoRemotoLinea(
                 icono = if (sincronizado) Icons.Rounded.CloudDone else Icons.Rounded.CloudQueue,
                 texto = stringResource(if (sincronizado) R.string.remote_status_synced else R.string.remote_status_pending),
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
-            is EstadoRemoto.Cargando -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            is SyncUiState.Loading -> Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 3.dp)
                 Text(
                     text = stringResource(
                         if (remoto.accion == AccionRemota.DESCARGAR) R.string.remote_loading_get else R.string.remote_loading_send
@@ -499,31 +503,42 @@ private fun SincronizacionRemotaCard(
                 )
             }
 
-            is EstadoRemoto.Exito -> EstadoRemotoLinea(
+            is SyncUiState.Success -> EstadoRemotoLinea(
                 icono = Icons.Rounded.CheckCircle,
                 texto = remoto.mensaje,
                 color = MaterialTheme.colorScheme.primary
             )
 
-            is EstadoRemoto.Error -> Surface(
-                color = MaterialTheme.colorScheme.errorContainer,
+            is SyncUiState.Error -> Card(
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.errorContainer,
+                    contentColor = MaterialTheme.colorScheme.onErrorContainer
+                ),
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
-                    modifier = Modifier.padding(start = 12.dp, top = 12.dp, end = 4.dp, bottom = 4.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    Text(
+                        text = stringResource(R.string.remote_error_title),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
                     EstadoRemotoLinea(
                         icono = Icons.Rounded.CloudOff,
-                        texto = remoto.mensaje,
+                        texto = remoto.message,
                         color = MaterialTheme.colorScheme.onErrorContainer
                     )
-                    TextButton(
+                    Button(
                         onClick = onReintentar,
                         enabled = habilitado,
                         modifier = Modifier.align(Alignment.End),
-                        colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onErrorContainer)
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.error,
+                            contentColor = MaterialTheme.colorScheme.onError
+                        )
                     ) {
                         Icon(imageVector = Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(6.dp))
@@ -827,10 +842,10 @@ private fun SincronizacionRemotaCardPreview() {
         Surface {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 listOf(
-                    EstadoRemoto.Inactivo,
-                    EstadoRemoto.Cargando(AccionRemota.DESCARGAR),
-                    EstadoRemoto.Exito(AccionRemota.ENVIAR, "Cambios guardados en el servidor (PUT)."),
-                    EstadoRemoto.Error(AccionRemota.DESCARGAR, "Sin conexión con el servidor. Revisa tu red e inténtalo de nuevo.")
+                    SyncUiState.Idle,
+                    SyncUiState.Loading(AccionRemota.DESCARGAR),
+                    SyncUiState.Success(AccionRemota.ENVIAR, "Cambios guardados en el servidor (PUT)."),
+                    SyncUiState.Error(AccionRemota.DESCARGAR, "Sin conexión con el servidor. Revisa tu red e inténtalo de nuevo.")
                 ).forEach { estado ->
                     SincronizacionRemotaCard(
                         sincronizado = false,

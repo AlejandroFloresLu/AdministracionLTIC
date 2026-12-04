@@ -32,7 +32,7 @@ sealed interface AssetDetailUiState {
         val isDeleting: Boolean = false,
         val observacionesDraft: String = asset.observations.orEmpty(),
         val isSavingObservaciones: Boolean = false,
-        val remoto: EstadoRemoto = EstadoRemoto.Inactivo
+        val remoto: SyncUiState = SyncUiState.Idle
     ) : AssetDetailUiState {
         /** El borrador difiere de lo guardado en Room (se compara sin espacios en los extremos). */
         val hayCambiosObservaciones: Boolean
@@ -58,21 +58,22 @@ enum class AccionRemota {
 }
 
 /**
- * Estado de la sincronización remota de la ficha (#54): jerarquía cerrada Loading / Success /
- * Error para las llamadas a la API, independiente de que Room ya muestre el activo.
+ * Caso 1 RDA-3 (Fase 2): jerarquía cerrada del estado de red/sincronización de la ficha.
+ * La pantalla está siempre en exactamente uno de estos estados; el `when` de Compose debe
+ * cubrirlos todos o el proyecto no compila.
  */
-sealed interface EstadoRemoto {
-    /** No hay llamada en curso ni resultado que mostrar. */
-    data object Inactivo : EstadoRemoto
+sealed interface SyncUiState {
+    /** Idle: no hay llamada en curso ni resultado que mostrar. */
+    data object Idle : SyncUiState
 
-    /** Llamada en curso: se muestra el progreso y se bloquean las acciones remotas. */
-    data class Cargando(val accion: AccionRemota) : EstadoRemoto
+    /** Loading: llamada en curso; se muestra CircularProgressIndicator y se bloquean las acciones. */
+    data class Loading(val accion: AccionRemota) : SyncUiState
 
-    /** El servidor respondió bien. */
-    data class Exito(val accion: AccionRemota, val mensaje: String) : EstadoRemoto
+    /** Success: el servidor respondió bien; lleva el mensaje con los datos de la respuesta. */
+    data class Success(val accion: AccionRemota, val mensaje: String) : SyncUiState
 
-    /** Falló la llamada: mensaje claro y botón "Reintentar" que repite [accion]. */
-    data class Error(val accion: AccionRemota, val mensaje: String) : EstadoRemoto
+    /** Error: falló la red o el servidor; [message] se muestra en una Card con "Reintentar". */
+    data class Error(val accion: AccionRemota, val message: String) : SyncUiState
 }
 
 /** Eventos de un solo uso del guardado de observaciones (se muestran como Snackbar). */

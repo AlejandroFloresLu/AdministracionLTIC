@@ -46,7 +46,7 @@ import kotlinx.coroutines.launch
  *    se despachan fuera del hilo principal, garantizando fluidez a 60 FPS y cero ANRs.
  * 4. Sincronización Remota (#54): "Actualizar desde servidor" (GET), "Enviar al servidor"
  *    (POST/PUT/DELETE), y Guardar/Dar de baja que también llaman a la API. Cada llamada expone
- *    [EstadoRemoto] (Cargando / Exito / Error con Reintentar); la red corre en Dispatchers.IO
+ *    [SyncUiState] (Cargando / Exito / Error con Reintentar); la red corre en Dispatchers.IO
  *    dentro del repositorio (`llamadaSegura`).
  */
 class AssetDetailViewModel(
@@ -84,7 +84,7 @@ class AssetDetailViewModel(
     val eventosBaja: Flow<BajaEvento> = _eventosBaja.receiveAsFlow()
 
     /** Estado de la última llamada a la API desde la ficha (#54). */
-    private val remoto = MutableStateFlow<EstadoRemoto>(EstadoRemoto.Inactivo)
+    private val remoto = MutableStateFlow<SyncUiState>(SyncUiState.Idle)
 
     /** Motivo a mostrar si el activo desaparece de Room por una baja que informó el servidor. */
     private var motivoAusencia: String? = null
@@ -125,7 +125,7 @@ class AssetDetailViewModel(
                         }
                     } else if (asset == null) {
                         // Mientras "Reintentar" consulta el servidor se mantiene el Loading.
-                        if (_uiState.value !is AssetDetailUiState.Loading || estadoRemoto !is EstadoRemoto.Cargando) {
+                        if (_uiState.value !is AssetDetailUiState.Loading || estadoRemoto !is SyncUiState.Loading) {
                             _uiState.value = AssetDetailUiState.Error(
                                 mensaje = motivoAusencia ?: "El activo con ID $assetId no existe o fue dado de baja."
                             )
@@ -152,34 +152,34 @@ class AssetDetailViewModel(
 
     /** "Actualizar desde servidor": `GET /assets/{id}` y aplicar la respuesta en Room. */
     fun actualizarDesdeServidor() {
-        if (remoto.value is EstadoRemoto.Cargando || eliminando.value) return
-        remoto.value = EstadoRemoto.Cargando(AccionRemota.DESCARGAR)
+        if (remoto.value is SyncUiState.Loading || eliminando.value) return
+        remoto.value = SyncUiState.Loading(AccionRemota.DESCARGAR)
         viewModelScope.launch {
             remoto.value = when (val resultado = actualizarDesdeServidorUseCase(assetId)) {
                 is Result.Success -> {
                     if (resultado.data == ResultadoDescarga.DADO_DE_BAJA) motivoAusencia = MENSAJE_BAJA_REMOTA
-                    EstadoRemoto.Exito(AccionRemota.DESCARGAR, mensajeDescarga(resultado.data))
+                    SyncUiState.Success(AccionRemota.DESCARGAR, mensajeDescarga(resultado.data))
                 }
-                is Result.Error -> EstadoRemoto.Error(AccionRemota.DESCARGAR, resultado.message)
+                is Result.Error -> SyncUiState.Error(AccionRemota.DESCARGAR, resultado.message)
             }
         }
     }
 
     /** "Enviar al servidor": `POST`, `PUT` o `DELETE` según los cambios pendientes del activo. */
     fun enviarAlServidor() {
-        if (remoto.value is EstadoRemoto.Cargando || eliminando.value) return
-        remoto.value = EstadoRemoto.Cargando(AccionRemota.ENVIAR)
+        if (remoto.value is SyncUiState.Loading || eliminando.value) return
+        remoto.value = SyncUiState.Loading(AccionRemota.ENVIAR)
         viewModelScope.launch {
             remoto.value = when (val resultado = enviarAlServidorUseCase(assetId)) {
-                is Result.Success -> EstadoRemoto.Exito(AccionRemota.ENVIAR, mensajeEnvio(resultado.data))
-                is Result.Error -> EstadoRemoto.Error(AccionRemota.ENVIAR, resultado.message)
+                is Result.Success -> SyncUiState.Success(AccionRemota.ENVIAR, mensajeEnvio(resultado.data))
+                is Result.Error -> SyncUiState.Error(AccionRemota.ENVIAR, resultado.message)
             }
         }
     }
 
     /** "Reintentar" del error remoto: repite la misma acción que falló. */
     fun reintentarRemoto() {
-        when ((remoto.value as? EstadoRemoto.Error)?.accion) {
+        when ((remoto.value as? SyncUiState.Error)?.accion) {
             AccionRemota.DESCARGAR -> actualizarDesdeServidor()
             AccionRemota.ENVIAR -> enviarAlServidor()
             null -> Unit
@@ -191,11 +191,11 @@ class AssetDetailViewModel(
      * activo al servidor, por si existe allá pero todavía no llegó a este teléfono.
      */
     fun reintentarCarga() {
-        if (remoto.value is EstadoRemoto.Cargando) return
+        if (remoto.value is SyncUiState.Loading) return
         motivoAusencia = null
         _uiState.value = AssetDetailUiState.Loading
         if (observacion?.isActive != true) observarActivo()
-        remoto.value = EstadoRemoto.Cargando(AccionRemota.DESCARGAR)
+        remoto.value = SyncUiState.Loading(AccionRemota.DESCARGAR)
         viewModelScope.launch {
             val resultado = actualizarDesdeServidorUseCase(assetId)
             // El motivo se fija antes de cambiar `remoto`, porque ese cambio hace que la
@@ -206,8 +206,8 @@ class AssetDetailViewModel(
                 else -> null
             }
             remoto.value = when (resultado) {
-                is Result.Success -> EstadoRemoto.Exito(AccionRemota.DESCARGAR, mensajeDescarga(resultado.data))
-                is Result.Error -> EstadoRemoto.Inactivo
+                is Result.Success -> SyncUiState.Success(AccionRemota.DESCARGAR, mensajeDescarga(resultado.data))
+                is Result.Error -> SyncUiState.Idle
             }
             // Si el activo llegó a Room, la observación ya pasó a Success; si no, se explica por qué.
             if (_uiState.value is AssetDetailUiState.Loading) {
@@ -312,7 +312,7 @@ class AssetDetailViewModel(
             val borrador: String?,
             val guardando: Boolean,
             val borrando: Boolean,
-            val remoto: EstadoRemoto
+            val remoto: SyncUiState
         )
 
         fun provideFactory(assetId: String): ViewModelProvider.Factory = viewModelFactory {

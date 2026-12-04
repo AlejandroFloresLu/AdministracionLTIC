@@ -57,7 +57,7 @@ class AssetDetailViewModelRemotoTest {
         savedStateHandle = handle
     )
 
-    private val AssetDetailViewModel.remoto: EstadoRemoto
+    private val AssetDetailViewModel.remoto: SyncUiState
         get() = (uiState.value as AssetDetailUiState.Success).remoto
 
     @Test
@@ -69,12 +69,12 @@ class AssetDetailViewModelRemotoTest {
 
         vm.actualizarDesdeServidor()
         advanceUntilIdle()
-        assertEquals(EstadoRemoto.Cargando(AccionRemota.DESCARGAR), vm.remoto)
+        assertEquals(SyncUiState.Loading(AccionRemota.DESCARGAR), vm.remoto)
 
         respuesta.complete(Result.Success(ResultadoDescarga.ACTUALIZADO))
         advanceUntilIdle()
         val estado = vm.remoto
-        assertTrue(estado is EstadoRemoto.Exito && estado.accion == AccionRemota.DESCARGAR)
+        assertTrue(estado is SyncUiState.Success && estado.accion == AccionRemota.DESCARGAR)
         assertEquals(1, repo.descargas)
     }
 
@@ -86,12 +86,12 @@ class AssetDetailViewModelRemotoTest {
 
         vm.enviarAlServidor()
         advanceUntilIdle()
-        assertEquals(EstadoRemoto.Error(AccionRemota.ENVIAR, "Sin conexión con el servidor."), vm.remoto)
+        assertEquals(SyncUiState.Error(AccionRemota.ENVIAR, "Sin conexión con el servidor."), vm.remoto)
 
         repo.envio = { Result.Success(ResultadoEnvio.ACTUALIZADO) }
         vm.reintentarRemoto()
         advanceUntilIdle()
-        assertTrue(vm.remoto is EstadoRemoto.Exito)
+        assertTrue(vm.remoto is SyncUiState.Success)
         assertEquals(2, repo.envios)
         assertEquals(0, repo.descargas)
     }
@@ -125,7 +125,7 @@ class AssetDetailViewModelRemotoTest {
         advanceUntilIdle()
 
         assertEquals(1, repo.envios)
-        assertTrue(vm.remoto is EstadoRemoto.Exito)
+        assertTrue(vm.remoto is SyncUiState.Success)
     }
 
     @Test
