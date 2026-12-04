@@ -96,6 +96,28 @@ class AssetDetailViewModelRemotoTest {
         assertEquals(0, repo.descargas)
     }
 
+    /**
+     * Caso RDA-3: el diálogo "Dar de baja" sobrevive a la muerte del proceso. Se simula
+     * creando un ViewModel nuevo con lo que quedó guardado en el SavedStateHandle.
+     */
+    @Test
+    fun elDialogoDeBajaSobreviveALaMuerteDelProceso() = runTest(dispatcher) {
+        val handle = SavedStateHandle()
+        val antes = crearVm(handle)
+        advanceUntilIdle()
+        antes.mostrarDialogoBaja()
+        assertEquals(true, handle.get<Boolean>(AssetDetailViewModel.KEY_DIALOGO_BAJA))
+
+        // Android mata el proceso: solo queda el Bundle con lo guardado en SavedStateHandle
+        val restaurado = SavedStateHandle(handle.keys().associateWith { handle.get<Any?>(it) })
+        val despues = crearVm(restaurado)
+        advanceUntilIdle()
+        assertEquals(true, despues.dialogoBajaVisible.value)
+
+        despues.ocultarDialogoBaja()
+        assertEquals(false, despues.dialogoBajaVisible.value)
+    }
+
     @Test
     fun noLanzaDosLlamadasMientrasHayUnaEnCurso() = runTest(dispatcher) {
         val vm = crearVm()

@@ -56,9 +56,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -174,6 +172,8 @@ fun AssetDetailScreen(
         }
 
         is AssetDetailUiState.Success -> {
+            // Caso RDA-3: el diálogo de baja se lee del ViewModel (SavedStateHandle), no de un remember
+            val dialogoBajaVisible by viewModel.dialogoBajaVisible.collectAsStateWithLifecycle()
 
             AssetDetailContent(
                 asset = state.asset,
@@ -195,6 +195,9 @@ fun AssetDetailScreen(
                 onEnviarAlServidor = viewModel::enviarAlServidor,
                 onReintentarRemoto = viewModel::reintentarRemoto,
                 eliminando = state.isDeleting,
+                mostrarDialogoBaja = dialogoBajaVisible,
+                onSolicitarBaja = viewModel::mostrarDialogoBaja,
+                onCancelarBaja = viewModel::ocultarDialogoBaja,
                 modifier = modifier
             )
         }
@@ -228,9 +231,11 @@ fun AssetDetailContent(
     remoto: EstadoRemoto = EstadoRemoto.Inactivo,
     eliminando: Boolean = false,
     snackbarHostState: SnackbarHostState = remember { SnackbarHostState() },
-    estadoOperativo: EstadoOperativo? = null
+    estadoOperativo: EstadoOperativo? = null,
+    mostrarDialogoBaja: Boolean = false,
+    onSolicitarBaja: () -> Unit = {},
+    onCancelarBaja: () -> Unit = {}
 ) {
-    var showDeleteDialog by remember { mutableStateOf(false) }
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -264,7 +269,7 @@ fun AssetDetailContent(
                     }
                     // Botón para dar de baja lógica al activo (RDA-3 Tema 11 y 12)
                     IconButton(
-                        onClick = { showDeleteDialog = true },
+                        onClick = onSolicitarBaja,
                         enabled = !eliminando,
                         colors = IconButtonDefaults.iconButtonColors(
                             contentColor = MaterialTheme.colorScheme.error
@@ -376,9 +381,10 @@ fun AssetDetailContent(
 
     // Diálogo de confirmación para borrado lógico (RDA-3 Temas 11 y 12)
     // --- CÓDIGO ORIGINAL (Comentar si el docente pide activar el Caso 14) ---
-    if (showDeleteDialog) {
+    // Caso RDA-3: el diálogo sobrevive a la rotación y a la muerte del proceso
+    if (mostrarDialogoBaja) {
         AlertDialog(
-            onDismissRequest = { showDeleteDialog = false },
+            onDismissRequest = onCancelarBaja,
             title = { Text(text = "Dar de baja activo") },
             text = {
                 Text(text = "¿Estás seguro de que deseas dar de baja el activo '${asset.name}'? Se registrará localmente y se enviará al servidor (DELETE); si no hay conexión, se enviará más tarde.")
@@ -386,7 +392,6 @@ fun AssetDetailContent(
             confirmButton = {
                 Button(
                     onClick = {
-                        showDeleteDialog = false
                         onDeleteConfirmed()
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
@@ -395,7 +400,7 @@ fun AssetDetailContent(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showDeleteDialog = false }) {
+                TextButton(onClick = onCancelarBaja) {
                     Text(text = "Cancelar")
                 }
             }

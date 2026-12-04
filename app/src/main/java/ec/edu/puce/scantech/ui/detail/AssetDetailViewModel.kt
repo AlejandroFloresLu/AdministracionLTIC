@@ -177,6 +177,25 @@ class AssetDetailViewModel(
         }
     }
 
+    // ------------------------------------------- Caso RDA-3: resiliencia ante muerte del proceso
+
+    /**
+     * Caso RDA-3: visibilidad del diálogo "Dar de baja". Antes vivía en un `remember` de la
+     * pantalla y se perdía al girar o si Android mataba el proceso. Ahora la fuente de verdad es
+     * [SavedStateHandle]: se guarda en el Bundle del sistema y se restaura al volver a la app.
+     */
+    val dialogoBajaVisible: StateFlow<Boolean> = savedStateHandle.getStateFlow(KEY_DIALOGO_BAJA, false)
+
+    /** El usuario tocó "Dar de baja": se abre el diálogo de confirmación. */
+    fun mostrarDialogoBaja() {
+        savedStateHandle[KEY_DIALOGO_BAJA] = true
+    }
+
+    /** El usuario canceló o cerró el diálogo. */
+    fun ocultarDialogoBaja() {
+        savedStateHandle[KEY_DIALOGO_BAJA] = false
+    }
+
     /** "Reintentar" del error remoto: repite la misma acción que falló. */
     fun reintentarRemoto() {
         when ((remoto.value as? EstadoRemoto.Error)?.accion) {
@@ -279,6 +298,7 @@ class AssetDetailViewModel(
      */
     fun eliminarActivo() {
         if (eliminando.value || bajaCompletada) return
+        savedStateHandle[KEY_DIALOGO_BAJA] = false
         eliminando.value = true
         viewModelScope.launch {
             when (val resultado = eliminarActivoUseCase(assetId)) {
@@ -304,6 +324,7 @@ class AssetDetailViewModel(
     companion object {
         /** Clave del borrador en [SavedStateHandle]; `null` = sin cambios respecto a Room. */
         private const val KEY_BORRADOR_OBSERVACIONES = "observaciones_borrador"
+        const val KEY_DIALOGO_BAJA = "detalle_dialogo_baja_visible"
 
         private const val MENSAJE_BAJA_REMOTA = "El servidor indica que este activo fue dado de baja."
 
